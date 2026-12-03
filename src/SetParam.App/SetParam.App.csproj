@@ -40,7 +40,7 @@
 
   <ItemGroup>
     <!-- 旧版 MFCC 二次修正工具（GPLv2，随 setParam 发行） -->
-    <Content Include="tools\modifyPre.exe;tools\mfcc.exe">
+    <Content Include="tools\modifyPre.exe;tools\mfcc.exe;tools\frame.exe;tools\wavdump.exe;tools\window.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
@@ -51,6 +51,9 @@
     <ItemGroup>
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\modifyPre.exe" />
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\mfcc.exe" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\frame.exe" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\wavdump.exe" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\window.exe" />
       <_PublishPdbFiles Include="$(PublishDir)**\*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(_RuntimeToolFiles)" DestinationFolder="$(PublishDir)tools"

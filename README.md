@@ -80,7 +80,7 @@ dotnet test -c Release
 
 旧版 Tcl/Tk 发行包、Tcl 源码副本和旧版实机截图**不随本仓库分发**（仅本地对照，已加入 `.gitignore`）。
 
-`src/SetParam.App/tools/` 下的 `modifyPre.exe`、`mfcc.exe` 来自旧版发行包，用于 MFCC 二次修正；分发/再发布前请确认 GPLv2 合规。
+`src/SetParam.App/tools/` 下的 `modifyPre.exe`、`mfcc.exe`、`frame.exe`、`wavdump.exe`、`window.exe` 来自旧版发行包，是 MFCC 二次修正运行所需的完整工具集；分发/再发布前请确认 GPLv2 合规。
 
 ## 致谢
 
