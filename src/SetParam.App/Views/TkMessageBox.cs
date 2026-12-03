@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SetParam.App.Localization;
 
 namespace SetParam.App.Views;
 
@@ -92,6 +93,7 @@ public static class TkMessageBox
         }
 
         dialog.Content = root;
+        LocalizationService.Apply(dialog);
         if (owner is null)
         {
             dialog.Show();

@@ -44,6 +44,7 @@ public partial class ReadUstWindow : Window
     public ReadUstWindow(string? limit, string? comment)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         Limit = limit ?? "0";
         Comment = comment ?? string.Empty;
         WireEvents();

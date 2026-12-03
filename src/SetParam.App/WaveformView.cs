@@ -6,9 +6,11 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using SetParam.App.Localization;
 using SetParam.Core.Audio;
 using SetParam.Core.Dsp;
 using SetParam.Core.Oto;
+using static SetParam.App.Localization.LocalizationService;
 
 namespace SetParam.App;
 
@@ -49,6 +51,7 @@ public sealed class WaveformView : Control
     {
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.None);
         ClipToBounds = true;
+        LocalizationService.LanguageChanged += (_, _) => InvalidateVisual();
     }
 
     public string? WavPath => _wavPath;
@@ -231,9 +234,9 @@ public sealed class WaveformView : Control
     private void DrawPanelTitles(DrawingContext context, double width, double waveHeight, double spectrumTop, double pitchTop)
     {
         var brush = new SolidColorBrush(Color.FromArgb(160, 60, 60, 60));
-        context.DrawText(new FormattedText("波形", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+        context.DrawText(new FormattedText(T("Waveform"), CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface("Segoe UI"), 10, brush), new Point(6, 4));
-        context.DrawText(new FormattedText("频谱", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+        context.DrawText(new FormattedText(T("Spectrum"), CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface("Segoe UI"), 10, brush), new Point(6, spectrumTop + 2));
         context.DrawText(new FormattedText("F0", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface("Segoe UI"), 10, brush), new Point(6, pitchTop + 2));
@@ -412,7 +415,7 @@ public sealed class WaveformView : Control
                 _ => string.Empty,
             };
             var text = new FormattedText(
-                label,
+                T(label),
                 CultureInfo.CurrentCulture,
                 FlowDirection.LeftToRight,
                 new Typeface("Segoe UI"),

@@ -82,6 +82,7 @@ public partial class GenParamWindow : Window
     public GenParamWindow()
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         WireEvents();
         ApplyPropertiesToUi();
         Opened += (_, _) =>
@@ -248,15 +249,15 @@ public partial class GenParamWindow : Window
     {
         var options = new FilePickerOpenOptions
         {
-            Title = "Open the Repetition Alias Priority List",
+            Title = SetParam.App.Localization.LocalizationService.T("Open the Repetition Alias Priority List"),
             AllowMultiple = false,
             SuggestedFileName = SafeFileName(AliasRecList),
             FileTypeFilter =
             [
-                new FilePickerFileType("Related file") { Patterns = ["*.ini", "*.txt"] },
-                new FilePickerFileType("Txt file") { Patterns = ["*.txt"] },
-                new FilePickerFileType("Ini file") { Patterns = ["*.ini"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("Related file")) { Patterns = ["*.ini", "*.txt"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("Txt file")) { Patterns = ["*.txt"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("Ini file")) { Patterns = ["*.ini"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("All Files")) { Patterns = ["*"] },
             ],
         };
 

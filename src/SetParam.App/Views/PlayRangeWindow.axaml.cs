@@ -38,6 +38,7 @@ public partial class PlayRangeWindow : Window
     public PlayRangeWindow(IReadOnlyList<string?>? starts, IReadOnlyList<string?>? ends)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         _startCombos = [Start1Combo, Start2Combo, Start3Combo, Start4Combo, Start5Combo];
         _endCombos = [End1Combo, End2Combo, End3Combo, End4Combo, End5Combo];

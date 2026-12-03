@@ -13,6 +13,9 @@ public enum ThemeMode
 /// <summary>外观设置（主题 + 参数表字号/行高）。</summary>
 public sealed class AppearanceSettings
 {
+    /// <summary>界面语言代码：en / ja / zh；默认 en（与旧版英文版一致）。</summary>
+    public string Language { get; set; } = "en";
+
     public ThemeMode Theme { get; set; } = ThemeMode.System;
 
     /// <summary>参数表字号（DIP）。</summary>

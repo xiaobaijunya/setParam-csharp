@@ -37,6 +37,7 @@ public partial class IoWindow : Window
         string? bgmBuffer = null)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         _inputDevices = inputDevices?.ToArray() ?? [];
         _outputDevices = outputDevices?.ToArray() ?? [];

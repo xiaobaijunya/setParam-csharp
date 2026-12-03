@@ -25,6 +25,7 @@ public partial class AutoFocusWindow : Window
     public AutoFocusWindow(string? autoFocus)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         _initialValue = Normalize(autoFocus);
         ApplyState(_initialValue);

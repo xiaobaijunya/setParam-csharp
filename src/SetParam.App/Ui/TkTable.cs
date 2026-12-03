@@ -5,7 +5,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SetParam.App.Localization;
 using SetParam.Core.Oto;
+using static SetParam.App.Localization.LocalizationService;
 
 namespace SetParam.App.Ui;
 
@@ -104,6 +106,11 @@ public sealed class TkTable : UserControl
 
         Content = grid;
         ContextMenu = BuildContextMenu();
+        LocalizationService.LanguageChanged += (_, _) =>
+        {
+            ContextMenu = BuildContextMenu();
+            _surface.InvalidateVisual();
+        };
 
         _vbar.ValueChanged += (_, _) =>
         {
@@ -172,7 +179,7 @@ public sealed class TkTable : UserControl
         var menu = new ContextMenu();
         void Add(string header, string command)
         {
-            var item = new MenuItem { Header = header };
+            var item = new MenuItem { Header = T(header) };
             item.Click += (_, _) => CommandRequested?.Invoke(command);
             menu.Items.Add(item);
         }
@@ -181,10 +188,10 @@ public sealed class TkTable : UserControl
 
         Add("Copy          (Ctrl+c)", "copy-comma");
         Add("Paste         (Ctrl+v)", "paste-comma");
-        var copyWithSpace = new MenuItem { Header = "Copy & Paste" };
-        var copySpace = new MenuItem { Header = "Copy  (delimiter = space)" };
+        var copyWithSpace = new MenuItem { Header = T("Copy & Paste") };
+        var copySpace = new MenuItem { Header = T("Copy  (delimiter = space)") };
         copySpace.Click += (_, _) => CommandRequested?.Invoke("copy-space");
-        var pasteSpace = new MenuItem { Header = "Paste (delimiter = space)" };
+        var pasteSpace = new MenuItem { Header = T("Paste (delimiter = space)") };
         pasteSpace.Click += (_, _) => CommandRequested?.Invoke("paste-space");
         copyWithSpace.Items.Add(copySpace);
         copyWithSpace.Items.Add(pasteSpace);
@@ -735,7 +742,7 @@ public sealed class TkTable : UserControl
                 context.DrawLine(gridPen, new Point(x - 1, 0), new Point(x - 1, HeaderHeight));
             }
 
-            DrawText(context, Headers[column], normal, fontSize, titleTextBrush,
+            DrawText(context, T(Headers[column]), normal, fontSize, titleTextBrush,
                 new Rect(x + 2, 0, w - 4, HeaderHeight), TextAlignment.Center);
         }
 

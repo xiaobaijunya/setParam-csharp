@@ -134,6 +134,7 @@ public partial class EstimateParamWindow : Window
     public EstimateParamWindow(int undo)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         Undo = undo == 0 ? 0 : 1;
         WireEvents();
         ApplyPropertiesToUi();

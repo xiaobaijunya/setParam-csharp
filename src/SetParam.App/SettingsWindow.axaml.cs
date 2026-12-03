@@ -87,6 +87,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         InitializeControlLists();
         WireEvents();
         InitializeWindow();
@@ -777,6 +778,7 @@ public partial class SettingsWindow : Window
         to.Editing.IntegerMilliseconds = from.Editing.IntegerMilliseconds;
 
         to.Appearance.Theme = from.Appearance.Theme;
+        to.Appearance.Language = from.Appearance.Language;
         to.Appearance.TableFontSize = from.Appearance.TableFontSize;
         to.Appearance.TableRowHeight = from.Appearance.TableRowHeight;
 

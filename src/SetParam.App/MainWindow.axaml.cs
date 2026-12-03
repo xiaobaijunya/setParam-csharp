@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using SetParam.App.Localization;
 using SetParam.App.Ui;
 using SetParam.App.Views;
 using SetParam.Core.Audio;
@@ -15,6 +16,7 @@ using SetParam.Core.Dsp;
 using SetParam.Core.OpenUtau;
 using SetParam.Core.Oto;
 using SetParam.Core.Settings;
+using static SetParam.App.Localization.LocalizationService;
 
 namespace SetParam.App;
 
@@ -79,6 +81,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        LocalizationService.Apply(this);
+        LocalizationService.LanguageChanged += OnLanguageChanged;
 
         _showWaveItem = CheckItem("Show Waveform", true, value =>
         {
@@ -128,7 +132,7 @@ public partial class MainWindow : Window
             var startFrame = Math.Clamp((int)Math.Round(start * wav.SampleRate), 0, Math.Max(wav.FrameCount - 1, 0));
             var endFrame = Math.Clamp((int)Math.Round(end * wav.SampleRate), startFrame + 1, wav.FrameCount);
             AudioPlayback.PlayRange(wav, startFrame, endFrame);
-            SetStatus("playing nearest range...");
+            SetStatus(T("playing nearest range..."));
         };
 
         SaveDirButton.Click += async (_, _) => await ChooseFolder();
@@ -298,6 +302,28 @@ public partial class MainWindow : Window
         options.Items.Add(CommandItem("Auto Focus Settings", OpenAutoFocus));
         options.Items.Add(CommandItem("Audio I/O Settings", OpenIo));
         options.Items.Add(CommandItem("Advanced Settings", OpenSettings));
+        options.Items.Add(new Separator());
+        var language = new MenuItem { Header = "Language" };
+        foreach (var candidate in new[]
+                 {
+                     AppLanguage.English,
+                     AppLanguage.Japanese,
+                     AppLanguage.Chinese,
+                 })
+        {
+            var item = new MenuItem
+            {
+                Header = candidate.NativeName(),
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = LocalizationService.CurrentLanguage == candidate,
+                GroupName = "Language",
+            };
+            var selected = candidate;
+            item.Click += (_, _) => SelectLanguage(selected);
+            language.Items.Add(item);
+        }
+
+        options.Items.Add(language);
         menu.Items.Add(options);
 
         // Tools
@@ -340,6 +366,21 @@ public partial class MainWindow : Window
         RebuildScaleMenu();
         RebuildRecentMenus();
         UpdateUndoMenu();
+        LocalizationService.ApplyTo(menu);
+    }
+
+    private void SelectLanguage(AppLanguage language)
+    {
+        _settings ??= SettingsStore.Load();
+        _settings.Appearance.Language = language.ToCode();
+        LocalizationService.SetLanguage(language);
+        SettingsStore.Save(_settings);
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        // 菜单项是在 BuildMenu 里动态生成的：按新语言重建一次，静态控件已由本地化服务遍历刷新。
+        Dispatcher.UIThread.Post(BuildMenu, DispatcherPriority.Background);
     }
 
     private void RebuildRecentMenus()
@@ -359,7 +400,7 @@ public partial class MainWindow : Window
 
         if (folders.Count == 0)
         {
-            _recentFoldersMenu.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
+            _recentFoldersMenu.Items.Add(new MenuItem { Header = T("(none)"), IsEnabled = false });
         }
 
         _recentParentsMenu.Items.Clear();
@@ -372,7 +413,7 @@ public partial class MainWindow : Window
 
         if (parents.Count == 0)
         {
-            _recentParentsMenu.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
+            _recentParentsMenu.Items.Add(new MenuItem { Header = T("(none)"), IsEnabled = false });
         }
     }
 
@@ -402,7 +443,7 @@ public partial class MainWindow : Window
 
     private static MenuItem CommandItem(string header, Action action)
     {
-        var item = new MenuItem { Header = header };
+        var item = new MenuItem { Header = T(header) };
         item.Click += (_, _) => action();
         return item;
     }
@@ -411,7 +452,7 @@ public partial class MainWindow : Window
     {
         var item = new MenuItem
         {
-            Header = header,
+            Header = T(header),
             ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = isChecked,
         };
@@ -423,7 +464,7 @@ public partial class MainWindow : Window
     {
         var item = new MenuItem
         {
-            Header = header,
+            Header = T(header),
             ToggleType = MenuItemToggleType.Radio,
             IsChecked = isChecked,
             GroupName = parent?.Header?.ToString() ?? header,
@@ -442,13 +483,13 @@ public partial class MainWindow : Window
         _scaleMenu.Items.Clear();
         if (_loadedSets.Count == 0)
         {
-            _scaleMenu.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
+            _scaleMenu.Items.Add(new MenuItem { Header = T("(none)"), IsEnabled = false });
             return;
         }
 
         foreach (var set in _loadedSets)
         {
-            var name = set.Name.Length == 0 ? "(root)" : set.Name;
+            var name = set.Name.Length == 0 ? T("(root)") : set.Name;
             var item = new MenuItem
             {
                 Header = name,
@@ -465,12 +506,12 @@ public partial class MainWindow : Window
     {
         if (_undoItem is not null)
         {
-            _undoItem.Header = _undo.Count == 0 ? "Undo --" : "Undo";
+            _undoItem.Header = _undo.Count == 0 ? T("Undo --") : T("Undo");
         }
 
         if (_redoItem is not null)
         {
-            _redoItem.Header = _redo.Count == 0 ? "Redo --" : "Redo";
+            _redoItem.Header = _redo.Count == 0 ? T("Redo --") : T("Redo");
         }
     }
 
@@ -595,7 +636,7 @@ public partial class MainWindow : Window
         var data = new DataTransfer();
         data.Add(item);
         await clipboard.SetDataAsync(data);
-        SetStatus($"copied: {text}");
+        SetStatus(T("copied: {0}", text));
     }
 
     private async Task PasteCellText(string delimiter)
@@ -762,7 +803,7 @@ public partial class MainWindow : Window
         SaveDirButton.Content = root;
         RememberRecent(root);
         RebuildScaleMenu();
-        SetStatus($"loaded {scan.Sets.Count} scale(s): {root}");
+        SetStatus(T("loaded {0} scale(s): {1}", scan.Sets.Count, root));
     }
 
     private void ShowSet(VoicebankOtoSet set, OtoEntry? preferred)
@@ -800,7 +841,7 @@ public partial class MainWindow : Window
             var root = Path.GetDirectoryName(request.ProjectFile);
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
             {
-                SetStatus($"invalid projectFile: {request.ProjectFile}");
+                SetStatus(T("invalid projectFile: {0}", request.ProjectFile));
                 return;
             }
 
@@ -810,7 +851,7 @@ public partial class MainWindow : Window
             var set = scan.Sets.FirstOrDefault(s => s.Name == wanted) ?? scan.Sets.FirstOrDefault();
             if (set is null)
             {
-                SetStatus($"no oto.ini: {root}");
+                SetStatus(T("no oto.ini: {0}", root));
                 return;
             }
 
@@ -829,7 +870,7 @@ public partial class MainWindow : Window
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Set Recording Folder",
+            Title = T("Set Recording Folder"),
             AllowMultiple = false,
         });
         if (folders.Count == 0)
@@ -848,9 +889,9 @@ public partial class MainWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Load Voice Configurations",
+            Title = T("Load Voice Configurations"),
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("UTAU param file (*.ini)") { Patterns = ["*.ini"] }],
+            FileTypeFilter = [new FilePickerFileType(T("UTAU param file (*.ini)")) { Patterns = ["*.ini"] }],
         });
         if (files.Count == 0)
         {
@@ -975,11 +1016,11 @@ public partial class MainWindow : Window
             OtoBackup.BackupBeforeSave(path);
             _currentSet.File.Save(path, writeComments: true);
             SetDirty(false);
-            SetStatus($"saved: {path}");
+            SetStatus(T("saved: {0}", path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            SetStatus($"save failed: {ex.Message}");
+            SetStatus(T("save failed: {0}", ex.Message));
         }
     }
 
@@ -992,10 +1033,10 @@ public partial class MainWindow : Window
 
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save Voice Configurations as",
+            Title = T("Save Voice Configurations as"),
             SuggestedFileName = "oto.ini",
             DefaultExtension = "ini",
-            FileTypeChoices = [new FilePickerFileType("UTAU param file (*.ini)") { Patterns = ["*.ini"] }],
+            FileTypeChoices = [new FilePickerFileType(T("UTAU param file (*.ini)")) { Patterns = ["*.ini"] }],
         });
         if (file is null)
         {
@@ -1009,19 +1050,19 @@ public partial class MainWindow : Window
         }
 
         _currentSet.File.Save(path, writeComments: true);
-        SetStatus($"saved: {path}");
+        SetStatus(T("saved: {0}", path));
     }
 
     private async void LoadInitialisationFile()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Load Specified Initialisation File",
+            Title = T("Load Specified Initialisation File"),
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("setParam settings (*.json)") { Patterns = ["*.json"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(T("setParam settings (*.json)")) { Patterns = ["*.json"] },
+                new FilePickerFileType(T("All Files")) { Patterns = ["*"] },
             ],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || !File.Exists(path))
@@ -1030,15 +1071,16 @@ public partial class MainWindow : Window
         }
 
         _settings = SettingsStore.Load(path);
+        LocalizationService.SetLanguage(LanguageCodes.Parse(_settings.Appearance.Language));
         ApplySettings();
-        SetStatus($"settings loaded: {path}");
+        SetStatus(T("settings loaded: {0}", path));
     }
 
     private void SaveSettings()
     {
         _settings ??= SettingsStore.Load();
         SettingsStore.Save(_settings);
-        SetStatus("settings saved");
+        SetStatus(T("settings saved"));
     }
 
     private void ApplySettings()
@@ -1090,7 +1132,7 @@ public partial class MainWindow : Window
             _settings = dialog.Settings;
             SettingsStore.Save(_settings);
             ApplySettings();
-            SetStatus("settings saved");
+            SetStatus(T("settings saved"));
         }
     }
 
@@ -1169,7 +1211,7 @@ public partial class MainWindow : Window
         ParamTable.Refresh();
         Canvas.RefreshEntry();
         SetDirty(true);
-        SetStatus($"change cell applied: {changed}");
+        SetStatus(T("change cell applied: {0}", changed));
     }
 
     private async void OpenChangeAlias()
@@ -1264,7 +1306,7 @@ public partial class MainWindow : Window
 
         ParamTable.Refresh();
         SetDirty(true);
-        SetStatus($"aliases changed: {targets.Count}");
+        SetStatus(T("aliases changed: {0}", targets.Count));
     }
 
     private static Color ParseColor(string? text, Color fallback)
@@ -1332,7 +1374,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                SetStatus($"trim failed: {name}: {ex.Message}");
+                SetStatus(T("trim failed: {0}: {1}", name, ex.Message));
             }
 
             ProgressWindow.Update(100.0 * i / Math.Max(files.Count, 1), "Trimming wav files");
@@ -1433,7 +1475,7 @@ public partial class MainWindow : Window
         ParamTable.Refresh();
         Canvas.RefreshEntry();
         SetDirty(true);
-        SetStatus($"zero-cross corrected: {targets.Count} rows");
+        SetStatus(T("zero-cross corrected: {0} rows", targets.Count));
     }
 
     private static void ApplyZeroCross(OtoEntry entry, WavData wav, ZeroCrossWindow dialog)
@@ -1654,7 +1696,7 @@ public partial class MainWindow : Window
             }
         }
 
-        SetStatus("Not Found.");
+        SetStatus(T("Not Found."));
     }
 
     private async void OpenEstimateParam()
@@ -1749,7 +1791,7 @@ public partial class MainWindow : Window
         ParamTable.Refresh();
         Canvas.RefreshEntry();
         SetDirty(true);
-        SetStatus($"estimated S/E/C: {targets.Count} rows");
+        SetStatus(T("estimated S/E/C: {0} rows", targets.Count));
     }
 
     private static double ParseDouble(string? text, double fallback)
@@ -1815,7 +1857,7 @@ public partial class MainWindow : Window
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    SetStatus($"alias list: {ex.Message}");
+                    SetStatus(T("alias list: {0}", ex.Message));
                 }
             }
 
@@ -1865,7 +1907,7 @@ public partial class MainWindow : Window
 
             if (generated.Count == 0)
             {
-                SetStatus("generate params: no rows");
+                SetStatus(T("generate params: no rows"));
                 return;
             }
 
@@ -1875,7 +1917,7 @@ public partial class MainWindow : Window
                 var adjusted = await Task.Run(() => GenParamAutoAdjust2.Apply(
                     generated, directory, tool, dialog.AutoAdjustRen2Opt,
                     dialog.AutoAdjustRen2Pattern, dialog.UnderScoreMode));
-                SetStatus($"MFCC auto correction: {adjusted} rows");
+                SetStatus(T("MFCC auto correction: {0} rows", adjusted));
             }
 
             PushUndo();
@@ -1888,7 +1930,7 @@ public partial class MainWindow : Window
             LoadEntry(set.File.Entries[0], 0);
             ParamTable.Refresh();
             SetDirty(true);
-            SetStatus($"generated {generated.Count} VCV rows");
+            SetStatus(T("generated {0} VCV rows", generated.Count));
         }
     }
 
@@ -1907,12 +1949,12 @@ public partial class MainWindow : Window
 
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Select Voice Configuration File",
+            Title = T("Select Voice Configuration File"),
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("UTAU ust file (*.ust)") { Patterns = ["*.ust", "*.tmp"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(T("UTAU ust file (*.ust)")) { Patterns = ["*.ust", "*.tmp"] },
+                new FilePickerFileType(T("All Files")) { Patterns = ["*"] },
             ],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || !File.Exists(path))
@@ -2026,7 +2068,7 @@ public partial class MainWindow : Window
 
         ParamTable.Refresh();
         SetDirty(true);
-        SetStatus($"ust: matched {targetCount} entries ({Path.GetFileName(path)})");
+        SetStatus(T("ust: matched {0} entries ({1})", targetCount, Path.GetFileName(path)));
     }
 
     private async void MergeOto()
@@ -2065,7 +2107,7 @@ public partial class MainWindow : Window
             _suppressSelection = false;
             ParamTable.Refresh();
             SetDirty(true);
-            SetStatus($"merged {added} entries: {file}");
+            SetStatus(T("merged {0} entries: {1}", added, file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -2108,10 +2150,10 @@ public partial class MainWindow : Window
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save Voice List",
+            Title = T("Save Voice List"),
             SuggestedFileName = "reclist.txt",
             DefaultExtension = "txt",
-            FileTypeChoices = [new FilePickerFileType("Text") { Patterns = ["*.txt"] }],
+            FileTypeChoices = [new FilePickerFileType(T("Text")) { Patterns = ["*.txt"] }],
         });
         if (file?.TryGetLocalPath() is not { } path)
         {
@@ -2119,7 +2161,7 @@ public partial class MainWindow : Window
         }
 
         await File.WriteAllLinesAsync(path, ids);
-        SetStatus($"voice list saved: {path}");
+        SetStatus(T("voice list saved: {0}", path));
     }
 
     private async void LoadVoiceList()
@@ -2131,12 +2173,12 @@ public partial class MainWindow : Window
 
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Load Voice List",
+            Title = T("Load Voice List"),
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("Text") { Patterns = ["*.txt"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(T("Text")) { Patterns = ["*.txt"] },
+                new FilePickerFileType(T("All Files")) { Patterns = ["*"] },
             ],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || !File.Exists(path))
@@ -2183,7 +2225,7 @@ public partial class MainWindow : Window
         _suppressSelection = false;
         ParamTable.Refresh();
         SetDirty(true);
-        SetStatus($"voice list loaded: {path}");
+        SetStatus(T("voice list loaded: {0}", path));
     }
 
     private void SortEntries(bool byKana)
@@ -2207,7 +2249,7 @@ public partial class MainWindow : Window
         _suppressSelection = false;
         ParamTable.Refresh();
         SetDirty(true);
-        SetStatus(byKana ? "sorted by KANA" : "sorted by wav file name");
+        SetStatus(byKana ? T("sorted by KANA") : T("sorted by wav file name"));
     }
 
     private async void RemoveDcAll()
@@ -2255,7 +2297,7 @@ public partial class MainWindow : Window
         var files = Directory.GetFiles(dir, "*.wav", SearchOption.TopDirectoryOnly);
         if (files.Length == 0)
         {
-            SetStatus("no wav files");
+            SetStatus(T("no wav files"));
             return;
         }
 
@@ -2293,8 +2335,8 @@ public partial class MainWindow : Window
         }
 
         SetStatus(errors.Count == 0
-            ? $"{title}: {files.Length} files"
-            : $"{title}: {files.Length - errors.Count} ok, {errors.Count} failed");
+            ? T("{0}: {1} files", T(title), files.Length)
+            : T("{0}: {1} ok, {2} failed", T(title), files.Length - errors.Count, errors.Count));
         if (errors.Count > 0)
         {
             await TkMessageBox.ShowAsync(this, string.Join('\n', errors.Take(10)), "Error", "OK");
@@ -2323,9 +2365,9 @@ public partial class MainWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Select the oto.ini to use together",
+                Title = T("Select the oto.ini to use together"),
                 AllowMultiple = false,
-                FileTypeFilter = [new FilePickerFileType("UTAU param file (*.ini)") { Patterns = ["*.ini"] }],
+                FileTypeFilter = [new FilePickerFileType(T("UTAU param file (*.ini)")) { Patterns = ["*.ini"] }],
             });
             if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
             {
@@ -2390,7 +2432,7 @@ public partial class MainWindow : Window
         _suppressSelection = false;
         ParamTable.Refresh();
         SetDirty(true);
-        await TkMessageBox.ShowAsync(this, $"Finished. (num={added})", "Alias Complement", "OK");
+        await TkMessageBox.ShowAsync(this, T("Finished. (num={0})", added), "Alias Complement", "OK");
     }
 
     private async void WoComplement()
@@ -2419,7 +2461,7 @@ public partial class MainWindow : Window
         _suppressSelection = false;
         ParamTable.Refresh();
         SetDirty(true);
-        await TkMessageBox.ShowAsync(this, $"Finished. (num={added})", "Substitute wo", "OK");
+        await TkMessageBox.ShowAsync(this, T("Finished. (num={0})", added), "Substitute wo", "OK");
     }
 
     private int ComplementOne(string src, string dst)
@@ -2550,7 +2592,7 @@ public partial class MainWindow : Window
         }
 
         SetDirty(true);
-        await TkMessageBox.ShowAsync(this, $"Finished. (num={renamed})", "Insert '_'", "OK");
+        await TkMessageBox.ShowAsync(this, T("Finished. (num={0})", renamed), "Insert '_'", "OK");
     }
 
     private void OpenExternal(string url)
@@ -2603,7 +2645,7 @@ public partial class MainWindow : Window
     {
         var path = Canvas.WavPath;
         AudioPlayback.Toggle(path);
-        SetStatus(AudioPlayback.IsPlaying ? "playing..." : "stopped");
+        SetStatus(AudioPlayback.IsPlaying ? T("playing...") : T("stopped"));
     }
 
     private void PlayRange()
@@ -2614,7 +2656,7 @@ public partial class MainWindow : Window
         }
 
         AudioPlayback.PlayRange(wav, range.StartFrame, range.EndFrame);
-        SetStatus("playing S-E...");
+        SetStatus(T("playing S-E..."));
     }
 
     private void PlayUttTiming()
@@ -2628,7 +2670,7 @@ public partial class MainWindow : Window
         var preCount = ParseInt(_uttPreCount);
         var mixed = UttTimingMixer.Build(wav, times.S, times.E, times.P, preCount, tempo, _uttMix);
         AudioPlayback.Play(mixed);
-        SetStatus("pre-utterance check playback...");
+        SetStatus(T("pre-utterance check playback..."));
     }
 
     private void PlayNamedRange(int mode)
@@ -2656,7 +2698,7 @@ public partial class MainWindow : Window
         var startFrame = Math.Clamp((int)Math.Round(start * wav.SampleRate), 0, Math.Max(wav.FrameCount - 1, 0));
         var endFrame = Math.Clamp((int)Math.Round(end * wav.SampleRate), startFrame + 1, wav.FrameCount);
         AudioPlayback.PlayRange(wav, startFrame, endFrame);
-        SetStatus($"playing range {mode}...");
+        SetStatus(T("playing range {0}...", mode));
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

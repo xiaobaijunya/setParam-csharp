@@ -40,6 +40,7 @@ public partial class ChangeAliasWindow : Window
     public ChangeAliasWindow(string? transRule, string? delPreNum, string? delPostNum, string? aliasMax)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         var rule = transRule ?? string.Empty;
         var pre = IsDoubleText(delPreNum) ? delPreNum! : DefaultNumberText;

@@ -30,6 +30,7 @@ public partial class CutWavWindow : Window
     public CutWavWindow(string? l, string? r, bool adjustSE)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         var left = IsDoubleText(l) ? l! : DefaultNumberText;
         var right = IsDoubleText(r) ? r! : DefaultNumberText;

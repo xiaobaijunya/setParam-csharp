@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SetParam.App.Localization;
 
 namespace SetParam.App.Views;
 
@@ -102,6 +103,7 @@ public static class TkColorDialog
         cancel.Click += (_, _) => window.Close();
 
         window.Content = root;
+        LocalizationService.Apply(window);
         await window.ShowDialog(owner);
         return accepted ? result : null;
     }

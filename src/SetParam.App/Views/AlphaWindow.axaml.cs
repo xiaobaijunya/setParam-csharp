@@ -29,6 +29,7 @@ public partial class AlphaWindow : Window
     public AlphaWindow(double alpha)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         _initialAlpha = Normalize(alpha);
 

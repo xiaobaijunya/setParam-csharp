@@ -20,7 +20,7 @@ public static class MergeParamFileDialog
     public const string ProgressTitle = ProgressWindow.MergingTitle;
 
     /// <summary>tk_messageBox 正文：字面量 "error: can not open $fn"（不是文案表的 key）。</summary>
-    public static string FileIoErrorMessage(string path) => "error: can not open " + path;
+    public static string FileIoErrorMessage(string path) => SetParam.App.Localization.LocalizationService.T("error: can not open ") + path;
 
     /// <summary>
     /// tk_getOpenFile -initialfile $v(paramFile) -title "Select oto.ini" -defaultextension "ini"
@@ -31,13 +31,13 @@ public static class MergeParamFileDialog
     {
         var options = new FilePickerOpenOptions
         {
-            Title = SelectTitle,
+            Title = SetParam.App.Localization.LocalizationService.T(SelectTitle),
             AllowMultiple = false,
             SuggestedFileName = SafeFileName(initialFile),
             FileTypeFilter =
             [
-                new FilePickerFileType("UTAU param file") { Patterns = ["*.ini"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("UTAU param file")) { Patterns = ["*.ini"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("All Files")) { Patterns = ["*"] },
             ],
         };
 

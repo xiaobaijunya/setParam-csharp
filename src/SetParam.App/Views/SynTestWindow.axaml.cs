@@ -51,6 +51,7 @@ public partial class SynTestWindow : Window
     public SynTestWindow()
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         BuildOptionMenus();
         WireEvents();
         ApplyPropertiesToUi();
@@ -120,13 +121,13 @@ public partial class SynTestWindow : Window
     {
         var options = new FilePickerOpenOptions
         {
-            Title = "Synthesis Engine Selection",
+            Title = SetParam.App.Localization.LocalizationService.T("Synthesis Engine Selection"),
             AllowMultiple = false,
             SuggestedFileName = SafeFileName(SynEngine),
             FileTypeFilter =
             [
-                new FilePickerFileType("exe file") { Patterns = ["*.exe"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("exe file")) { Patterns = ["*.exe"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("All Files")) { Patterns = ["*"] },
             ],
         };
 

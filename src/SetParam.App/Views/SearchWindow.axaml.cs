@@ -29,6 +29,7 @@ public partial class SearchWindow : Window
     public SearchWindow(string? keyword, int sdirection, string? sMatch)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         _initialKeyword = keyword ?? DefaultKeyword;
         _initialDirection = sdirection == 0 ? 0 : 1;

@@ -42,6 +42,7 @@ public partial class UttTimingWindow : Window
     public UttTimingWindow()
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         WireEvents();
         ApplyPropertiesToUi();
         CaptureSnapshot();
@@ -99,13 +100,13 @@ public partial class UttTimingWindow : Window
     {
         var options = new FilePickerOpenOptions
         {
-            Title = "Click Sound Setting",
+            Title = SetParam.App.Localization.LocalizationService.T("Click Sound Setting"),
             AllowMultiple = false,
             SuggestedFileName = SafeFileName(ClickWav),
             FileTypeFilter =
             [
-                new FilePickerFileType("wav file") { Patterns = ["*.wav"] },
-                new FilePickerFileType("All Files") { Patterns = ["*"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("wav file")) { Patterns = ["*.wav"] },
+                new FilePickerFileType(SetParam.App.Localization.LocalizationService.T("All Files")) { Patterns = ["*"] },
             ],
         };
 

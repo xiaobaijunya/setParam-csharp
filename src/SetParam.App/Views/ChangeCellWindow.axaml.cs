@@ -33,6 +33,7 @@ public partial class ChangeCellWindow : Window
     public ChangeCellWindow(int ccMode, string? ccVal, int restrictMode, string? rVal)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         var mode = NormalizeMode(ccMode);
         var restrict = NormalizeRestrictMode(restrictMode);

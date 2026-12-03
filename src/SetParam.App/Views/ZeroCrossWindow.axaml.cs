@@ -40,6 +40,7 @@ public partial class ZeroCrossWindow : Window
         bool correctOverlap)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         ApplyState(correctLeftBlank, correctConsonant, correctRightBlank, correctPreUtterance, correctOverlap);
 

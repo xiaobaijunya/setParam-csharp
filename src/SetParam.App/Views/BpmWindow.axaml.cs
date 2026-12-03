@@ -36,6 +36,7 @@ public partial class BpmWindow : Window
     public BpmWindow()
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
         WireEvents();
         ApplyPropertiesToUi();
         Opened += (_, _) => ApplyPropertiesToUi();

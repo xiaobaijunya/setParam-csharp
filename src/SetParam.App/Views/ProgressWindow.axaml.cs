@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 
 namespace SetParam.App.Views;
 
@@ -26,7 +26,8 @@ public partial class ProgressWindow : Window
     private ProgressWindow(string title)
     {
         InitializeComponent();
-        Title = title;
+        SetParam.App.Localization.LocalizationService.Apply(this);
+        Title = SetParam.App.Localization.LocalizationService.T(title);
         Closed += (_, _) =>
         {
             if (ReferenceEquals(Current, this))
@@ -80,7 +81,7 @@ public partial class ProgressWindow : Window
 
         if (!string.IsNullOrEmpty(title))
         {
-            window.Title = title;
+            window.Title = SetParam.App.Localization.LocalizationService.T(title);
         }
 
         window.Progress = progress;

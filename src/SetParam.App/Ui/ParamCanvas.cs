@@ -6,9 +6,11 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using SetParam.App.Localization;
 using SetParam.Core.Audio;
 using SetParam.Core.Dsp;
 using SetParam.Core.Oto;
+using static SetParam.App.Localization.LocalizationService;
 
 namespace SetParam.App.Ui;
 
@@ -52,6 +54,7 @@ public sealed class ParamCanvas : Control
     {
         ClipToBounds = true;
         Focusable = true;
+        LocalizationService.LanguageChanged += (_, _) => InvalidateVisual();
     }
 
     public string? WavPath => _wavPath;
@@ -358,7 +361,7 @@ public sealed class ParamCanvas : Control
         // 闁哄啫鐖煎Λ鎸庢姜?        if (ShowWave || ShowSpectrum || ShowPower || ShowF0)
         {
             DrawTimeAxis(context, (int)y, plotLeft, plotWidth);
-            DrawLeftText(context, TimeAxisBars ? "Bar" : "Sec.", 2, (int)y, Ink, 10);
+            DrawLeftText(context, T(TimeAxisBars ? "Bar" : "Sec."), 2, (int)y, Ink, 10);
             DrawHLine(context, 0, (int)(y + TimeHeight), plotLeft, width);
         }
 
@@ -441,13 +444,13 @@ public sealed class ParamCanvas : Control
         if (hasO)
         {
             DrawVLine(context, ox, pOy, ylow, Color.FromRgb(0x00, 0xCF, 0x00));
-            DrawCenteredBottom(context, "Ovl", ox, pOy, Color.FromRgb(0x00, 0xCF, 0x00), 18);
+            DrawCenteredBottom(context, T("Ovl"), ox, pOy, Color.FromRgb(0x00, 0xCF, 0x00), 18);
         }
 
         if (hasP)
         {
             DrawVLine(context, px, pPy, ylow, Colors.Red);
-            DrawCenteredBottom(context, "Pre", px, pPy, Colors.Red, 18);
+            DrawCenteredBottom(context, T("Pre"), px, pPy, Colors.Red, 18);
             if (!SetP)
             {
                 DrawTriangle(context, px, Colors.Red);
@@ -457,7 +460,7 @@ public sealed class ParamCanvas : Control
         if (hasC)
         {
             DrawVLine(context, cx, pCy, ylow, Color.FromRgb(0x80, 0x80, 0xFF));
-            DrawCenteredBottom(context, "Con", cx, pCy, Color.FromRgb(0x80, 0x80, 0xFF), 18);
+            DrawCenteredBottom(context, T("Con"), cx, pCy, Color.FromRgb(0x80, 0x80, 0xFF), 18);
         }
     }
 

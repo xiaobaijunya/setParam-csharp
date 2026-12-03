@@ -27,6 +27,7 @@ public partial class ChangeZoomWindow : Window
     public ChangeZoomWindow(double zoomRate)
     {
         InitializeComponent();
+        SetParam.App.Localization.LocalizationService.Apply(this);
 
         SetRateText(FormatRate(double.IsFinite(zoomRate) ? zoomRate : DefaultZoomRate));
         ZoomRate = double.Parse(_lastValidText, NumberStyles.Float, CultureInfo.InvariantCulture);
