@@ -1,0 +1,113 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.IoWindow"
+        Title="Audio I/O Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:5058-5176 / docs/ui-spec/04-search-io.md <Audio I/O Settings (ioSettings)>.
+        全部 frame 均 pack -anchor w（自上而下左对齐）；label -width 12/28 是字符数。
+        文案含尾随空格、原拼写 "untill" / "IT" 均逐字保留，不得修正。
+    -->
+    <Window.Styles>
+        <!-- Tk label -width 12（Tahoma 12 约 6.5px/字符） -->
+        <Style Selector="TextBlock.lbl12">
+            <Setter Property="Width" Value="78" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk label -width 28 -->
+        <Style Selector="TextBlock.lbl28">
+            <Setter Property="Width" Value="182" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk entry -width 6 -->
+        <Style Selector="TextBox.num">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk scale -orient horiz -showvalue 0，默认 -length 100 -->
+        <Style Selector="Slider.tk">
+            <Setter Property="Width" Value="100" />
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- 说明文字 -fg red -->
+        <Style Selector="TextBlock.red">
+            <Setter Property="Foreground" Value="Red" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Orientation="Vertical" HorizontalAlignment="Left">
+        <!-- .iosettings.f1 : Input Device -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl12" Text="Input Device:&#x20;" />
+            <ComboBox x:Name="InputDeviceCombo" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .iosettings.f2 : Output Device -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl12" Text="Output Device:&#x20;" />
+            <ComboBox x:Name="OutputDeviceCombo" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .iosettings.f3 : Input Gain + entry + scale -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl28" Text="Input Gain (device dependent):&#x20;" />
+            <TextBox x:Name="InGainBox" Classes="num" />
+            <Slider x:Name="InGainSlider" Classes="tk"
+                    Minimum="0" Maximum="100"
+                    TickFrequency="1" IsSnapToTickEnabled="True" />
+        </StackPanel>
+
+        <!-- .iosettings.f4 : Output Gain + entry + scale -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl28" Text="Output Gain (device dependent):&#x20;" />
+            <TextBox x:Name="OutGainBox" Classes="num" />
+            <Slider x:Name="OutGainSlider" Classes="tk"
+                    Minimum="0" Maximum="100"
+                    TickFrequency="1" IsSnapToTickEnabled="True" />
+        </StackPanel>
+
+        <!-- .iosettings.f5 : Latency + (msec) -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl28" Text="Latency(IT doesn't work on some devices):&#x20;" />
+            <TextBox x:Name="LatencyBox" Classes="num" />
+            <TextBlock Text="(msec)" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .iosettings.f6 : Buffer Size for Recording + (sample) -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl28" Text="Buffer Size for Recording:&#x20;" />
+            <TextBox x:Name="SndBufferBox" Classes="num" />
+            <TextBlock Text="(sample)" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .iosettings.f7 : Buffer Size for Guide-BGM + (sample) -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBlock Classes="lbl28" Text="Buffer Size for Guide-BGM:&#x20;" />
+            <TextBox x:Name="BgmBufferBox" Classes="num" />
+            <TextBlock Text="(sample)" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .iosettings.fb : OK / Apply / Cancel，pack -side left -padx 2 -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <Button Content="OK" Margin="2,0" Click="OnOk" />
+            <Button Content="Apply" Margin="2,0" Click="OnApply" />
+            <Button Content="Cancel" Margin="2,0" Click="OnCancel" />
+        </StackPanel>
+
+        <!-- .iosettings.fm : 4 个 -fg red 说明 label；comment2 是空串但旧版仍创建并占一行 -->
+        <StackPanel Orientation="Vertical" HorizontalAlignment="Left">
+            <TextBlock Classes="red" Text="* I recommend you keep default values." />
+            <TextBlock Classes="red" Text="* Especially, DirectSound is unstable on Snack-lib. of Japanese Windows." />
+            <TextBlock Classes="red" Text="* Modifications are not applied untill pressing 'Apply' or 'OK' button." />
+            <TextBlock Classes="red" Text="" MinHeight="16" />
+        </StackPanel>
+    </StackPanel>
+</Window>

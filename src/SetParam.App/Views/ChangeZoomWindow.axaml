@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ChangeZoomWindow"
+        Title="Zoom Rate Setting"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:4323-4349 / docs/ui-spec/04-search-io.md <Zoom Rate Setting (changeZoomX)>.
+        .changeZoomWindow 无 frame，三个控件直接 grid：
+          erate (0,0)、lunit (0,1)、bchange (1,0) -sticky nsew；无 padx/pady。
+        label 原文 "%. " 与多余空格必须原样保留。
+    -->
+    <Grid HorizontalAlignment="Left" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+        <!-- .changeZoomWindow.erate：entry -wi 6 -validate key -vcmd {isDouble %P} -->
+        <TextBox x:Name="RateEntry"
+                 Grid.Row="0" Grid.Column="0"
+                 Width="46"
+                 HorizontalAlignment="Center"
+                 VerticalAlignment="Center" />
+
+        <!-- .changeZoomWindow.lunit -->
+        <TextBlock Grid.Row="0" Grid.Column="1"
+                   Text="(unit=%. 100%=Show Whole Waveform)"
+                   VerticalAlignment="Center" />
+
+        <!-- .changeZoomWindow.bchange：-row 1 -column 0 -sticky nsew -->
+        <Button x:Name="ChangeButton"
+                Grid.Row="1" Grid.Column="0"
+                Content="Change"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
+                Click="OnChange" />
+    </Grid>
+</Window>

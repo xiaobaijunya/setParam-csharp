@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SetParam.App/SetParam.App.csproj" />
+    <Project Path="src/SetParam.Core.Tests/SetParam.Core.Tests.csproj" />
+    <Project Path="src/SetParam.Core/SetParam.Core.csproj" />
+  </Folder>
+</Solution>

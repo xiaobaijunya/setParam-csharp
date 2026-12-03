@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SetParam.App.Ui"
+        x:Class="SetParam.App.Views.SearchWindow"
+        Title="Find"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:4099-4135 / docs/ui-spec/04-search-io.md <Find (searchParam)>.
+        .search.f（entry + Find + Cancel）先 pack -anchor nw，占满首行；
+        .search.f2/.search.f3 两个无标题 labelframe 再 pack -side left 并排在其下方。
+        两个 labelframe 都没有 -text，不能加 "Direction"/"Match" 之类的标题。
+    -->
+    <StackPanel Orientation="Vertical" HorizontalAlignment="Left">
+        <!-- .search.f：entry -wi 30 + button Find + button Cancel，全部 -side left -anchor nw -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <TextBox x:Name="KeywordEntry" Width="200" VerticalAlignment="Center" />
+            <Button Content="Find" Click="OnFind" VerticalAlignment="Center" />
+            <Button Content="Cancel" Click="OnCancel" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- .search.f2 -relief groove（无 -text）：radio 全部 -anchor nw -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <ui:TkGroupBox VerticalAlignment="Top" Padding="0">
+                <StackPanel Orientation="Vertical">
+                    <RadioButton x:Name="ForwardRadio"
+                                 GroupName="searchDirection"
+                                 Content="Find Forward"
+                                 HorizontalAlignment="Left" />
+                    <RadioButton x:Name="BackwardRadio"
+                                 GroupName="searchDirection"
+                                 Content="Find Backward"
+                                 HorizontalAlignment="Left" />
+                </StackPanel>
+            </ui:TkGroupBox>
+
+            <!-- .search.f3 -relief groove（无 -text）：radio 全部 -anchor ne（组内右对齐） -->
+            <ui:TkGroupBox VerticalAlignment="Top" Padding="0">
+                <StackPanel Orientation="Vertical">
+                    <RadioButton x:Name="WholeMatchRadio"
+                                 GroupName="searchMatch"
+                                 Content="Whole Match"
+                                 HorizontalAlignment="Right" />
+                    <RadioButton x:Name="PartialMatchRadio"
+                                 GroupName="searchMatch"
+                                 Content="Partial Match"
+                                 HorizontalAlignment="Right" />
+                </StackPanel>
+            </ui:TkGroupBox>
+        </StackPanel>
+    </StackPanel>
+</Window>

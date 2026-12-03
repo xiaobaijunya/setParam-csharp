@@ -1,0 +1,279 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SetParam.App.Ui">
+    <!--
+        旧版 setParam 是 Tcl/Tk 8.6 的 Windows classic 外观：
+        #F0F0F0 窗体、白底输入框、1px 深灰边框、方角、Tahoma 字体。
+        这里不重新设计，只把 Avalonia 控件拉回那套视觉。
+    -->
+    <Styles.Resources>
+        <SolidColorBrush x:Key="TkFaceBrush" Color="#F0F0F0" />
+        <SolidColorBrush x:Key="TkFaceDarkBrush" Color="#E4E4E4" />
+        <SolidColorBrush x:Key="TkWhiteBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="TkTextBrush" Color="#000000" />
+        <SolidColorBrush x:Key="TkDisabledTextBrush" Color="#808080" />
+        <SolidColorBrush x:Key="TkBorderBrush" Color="#707070" />
+        <SolidColorBrush x:Key="TkBorderLightBrush" Color="#A0A0A0" />
+        <SolidColorBrush x:Key="TkShadowBrush" Color="#404040" />
+        <SolidColorBrush x:Key="TkSelectBrush" Color="#A0A0A0" />
+        <SolidColorBrush x:Key="TkSelectTextBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="TkMenuHighlightBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="TkMenuHighlightTextBrush" Color="#000080" />
+        <FontFamily x:Key="TkUiFont">Tahoma</FontFamily>
+        <FontFamily x:Key="TkBigFont">Arial</FontFamily>
+
+        <!-- Tk 菜单弹出层：方角、1px #808080 边、#F0F0F0 面、无阴影。 -->
+        <ControlTheme x:Key="{x:Type MenuFlyoutPresenter}" TargetType="MenuFlyoutPresenter">
+            <Setter Property="Background" Value="#F0F0F0" />
+            <Setter Property="BorderBrush" Value="#808080" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="0"
+                            Padding="{TemplateBinding Padding}">
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto">
+                            <ItemsPresenter Name="PART_ItemsPresenter"
+                                            ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+    </Styles.Resources>
+
+    <Style Selector="Window">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="#000000" />
+    </Style>
+
+    <Style Selector="TextBlock">
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="Label">
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <!-- 菜单栏 / 下拉菜单：Tk 菜单是 #F0F0F0 面、1px #808080 边、白底高亮 + 深蓝字。 -->
+    <Style Selector="Menu">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="MenuItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style Selector="MenuItem:pointerover /template/ Border#PART_LayoutRoot">
+        <Setter Property="Background" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="MenuItem:selected /template/ Border#PART_LayoutRoot">
+        <Setter Property="Background" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="MenuItem:pointerover">
+        <Setter Property="Foreground" Value="#000080" />
+    </Style>
+
+    <Style Selector="MenuItem:selected">
+        <Setter Property="Foreground" Value="#000080" />
+    </Style>
+
+    <Style Selector="MenuFlyoutPresenter">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderBrush" Value="#808080" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style Selector="ContextMenu">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderBrush" Value="#808080" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style Selector="Separator">
+        <Setter Property="Background" Value="#A0A0A0" />
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Margin" Value="2,2" />
+    </Style>
+
+    <!-- 按钮：Tk 按钮是方角、1px #707070 边框、灰面。 -->
+    <Style Selector="Button">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderBrush" Value="#707070" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="Button:pointerover">
+        <Setter Property="Background" Value="#E8E8E8" />
+    </Style>
+
+    <Style Selector="Button:pressed">
+        <Setter Property="Background" Value="#D8D8D8" />
+    </Style>
+
+    <Style Selector="Button:disabled">
+        <Setter Property="Foreground" Value="#808080" />
+    </Style>
+
+    <!-- 输入框：白底、1px 内凹边。 -->
+    <Style Selector="TextBox">
+        <Setter Property="Background" Value="#FFFFFF" />
+        <Setter Property="BorderBrush" Value="#707070" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="Padding" Value="3,1" />
+        <Setter Property="MinHeight" Value="20" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+        <Setter Property="BorderBrush" Value="#000000" />
+    </Style>
+
+    <!-- 下拉框 / optionMenu：Tk 的 tk_optionMenu 是按钮 + 菜单，不是现代 ComboBox。 -->
+    <Style Selector="ComboBox">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderBrush" Value="#707070" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="Padding" Value="4,2" />
+        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="ComboBoxItem">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="Padding" Value="4,2" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="ComboBoxItem:pointerover">
+        <Setter Property="Background" Value="#FFFFFF" />
+        <Setter Property="Foreground" Value="#000080" />
+    </Style>
+
+    <Style Selector="ComboBoxItem:selected">
+        <Setter Property="Background" Value="#000080" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="CheckBox">
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="MinHeight" Value="20" />
+    </Style>
+
+    <Style Selector="RadioButton">
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="MinHeight" Value="20" />
+    </Style>
+
+    <Style Selector="ListBox">
+        <Setter Property="Background" Value="#FFFFFF" />
+        <Setter Property="BorderBrush" Value="#707070" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="1" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="ListBoxItem">
+        <Setter Property="Padding" Value="2,1" />
+        <Setter Property="MinHeight" Value="18" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style Selector="ListBoxItem:selected">
+        <Setter Property="Background" Value="#000080" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="ui|TkGroupBox">
+        <Setter Property="Background" Value="#F0F0F0" />
+        <Setter Property="BorderBrush" Value="#A0A0A0" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid RowDefinitions="Auto,*" Margin="0,7,0,0">
+                    <Border Grid.RowSpan="2"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="0"
+                            Margin="0,7,0,0" />
+                    <Border Grid.Row="0"
+                            Background="{TemplateBinding Background}"
+                            HorizontalAlignment="Left"
+                            Margin="8,-7,0,0"
+                            Padding="3,0">
+                        <ContentPresenter Content="{TemplateBinding Header}"
+                                          TextElement.FontFamily="Tahoma"
+                                          TextElement.FontSize="12"
+                                          TextElement.Foreground="#000000" />
+                    </Border>
+                    <ContentPresenter Grid.Row="1"
+                                      Margin="{TemplateBinding Padding}"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="ToolTip">
+        <Setter Property="Background" Value="#FFFFE0" />
+        <Setter Property="BorderBrush" Value="#000000" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Foreground" Value="#000000" />
+        <Setter Property="FontFamily" Value="Tahoma" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+</Styles>

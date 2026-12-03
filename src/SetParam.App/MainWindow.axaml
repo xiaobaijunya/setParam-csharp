@@ -1,0 +1,60 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:ui="clr-namespace:SetParam.App.Ui"
+        mc:Ignorable="d" d:DesignWidth="1506" d:DesignHeight="560"
+        x:Class="SetParam.App.MainWindow"
+        Title="setParam 4.0-b170506"
+        Width="1506" Height="560"
+        MinWidth="900" MinHeight="360"
+        WindowStartupLocation="CenterScreen"
+        Background="#F0F0F0">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+        <!-- 菜单栏：文字与顺序照旧版 setMenu()。项目在代码里动态构建。 -->
+        <Menu x:Name="TopMenu" Grid.Row="0" Background="#F0F0F0" Padding="0" />
+
+        <!-- 0. 収録中の音名 (recinfo) -->
+        <Border Grid.Row="1" Background="#F0F0F0" Padding="0">
+            <Grid x:Name="RecInfoPanel" Height="70" ColumnDefinitions="*,Auto,Auto">
+                <Border Grid.Column="0" Background="White" Padding="2,0">
+                    <TextBlock x:Name="RecLabel" Text="" FontFamily="Arial" FontSize="32"
+                               Foreground="Black" VerticalAlignment="Center" />
+                </Border>
+                <Border Grid.Column="1" Background="White" Padding="2,0">
+                    <TextBlock x:Name="TypeLabel" Text="" FontFamily="Arial" FontSize="32"
+                               Foreground="Black" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="2" x:Name="AliasLabel" Text="" FontFamily="Arial" FontSize="32"
+                           Foreground="Black" VerticalAlignment="Center" Margin="0,0,8,0" />
+            </Grid>
+        </Border>
+
+        <!-- 本体：左参数表 / 右波形（合并窗口的既有优化） -->
+        <Grid Grid.Row="2" ColumnDefinitions="812,4,*">
+            <ui:TkTable x:Name="ParamTable" Grid.Column="0" />
+            <GridSplitter Grid.Column="1" Width="4" Background="#A0A0A0"
+                          ResizeDirection="Columns" />
+            <Grid Grid.Column="2" RowDefinitions="*,Auto">
+                <ui:ParamCanvas x:Name="Canvas" Grid.Row="0" />
+                <ui:TkScrollBar x:Name="TimeScroll" Grid.Row="1" Orientation="Horizontal" Height="16"
+                                Minimum="0" Maximum="1" Value="0" />
+            </Grid>
+        </Grid>
+
+        <!-- 3. 保存フォルダ -->
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" Height="34" Background="#F0F0F0">
+            <TextBlock Text="Recording Folder: " VerticalAlignment="Center" Margin="0,0,4,0" />
+            <Button x:Name="SaveDirButton" Grid.Column="1" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" Margin="0,2" />
+            <Button x:Name="SaveDirPickButton" Grid.Column="2" Width="30" Margin="2,2,4,2"
+                    Content="..." />
+        </Grid>
+
+        <!-- 4. メッセージ -->
+        <Border Grid.Row="4" BorderBrush="#707070" BorderThickness="1,1,0,0">
+            <TextBlock x:Name="MessageLabel" Text="" Margin="2,1" Height="22"
+                       VerticalAlignment="Center" />
+        </Border>
+    </Grid>
+</Window>

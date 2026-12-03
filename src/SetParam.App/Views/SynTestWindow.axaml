@@ -1,0 +1,86 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.SynTestWindow"
+        Title="Test Synthesis Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12"
+        Topmost="True">
+    <!--
+        proc-setParam.tcl:2639-2715 / docs/ui-spec/03-play-gen.md <Test Synthesis Settings>.
+        4 列 x 4 行 grid，无 padx/pady；行 0 的按钮跨列 1-3。
+        旧版没有 OK / Apply / Cancel：所有输入 -textvar 实时写 v(...)，关闭即生效。
+    -->
+    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto"
+          RowDefinitions="Auto,Auto,Auto,Auto">
+        <!-- row 0: Synthesis Engine: / 路径按钮 -->
+        <TextBlock Grid.Row="0" Grid.Column="0"
+                   Text="Synthesis Engine: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <Button x:Name="EngineButton"
+                Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3"
+                HorizontalAlignment="Left"
+                Click="OnSelectEngine" />
+
+        <!-- row 1: F0: / tone + octave optionMenu -->
+        <TextBlock Grid.Row="1" Grid.Column="0"
+                   Text="F0: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <StackPanel Grid.Row="1" Grid.Column="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center">
+            <ComboBox x:Name="ToneCombo" />
+            <ComboBox x:Name="OctaveCombo" />
+        </StackPanel>
+        <TextBlock Grid.Row="1" Grid.Column="2"
+                   Text="Consonant Speed(default=100)："
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="CSpeedBox"
+                 Grid.Row="1" Grid.Column="3"
+                 Width="65"
+                 HorizontalAlignment="Left" />
+
+        <!-- row 2: Duration / Volume -->
+        <TextBlock Grid.Row="2" Grid.Column="0"
+                   Text="Duration(msec): "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="LengthBox"
+                 Grid.Row="2" Grid.Column="1"
+                 Width="65"
+                 HorizontalAlignment="Left" />
+        <TextBlock Grid.Row="2" Grid.Column="2"
+                   Text="Volume(default=100)："
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="VolumeBox"
+                 Grid.Row="2" Grid.Column="3"
+                 Width="65"
+                 HorizontalAlignment="Left" />
+
+        <!-- row 3: Flags / Modulation -->
+        <TextBlock Grid.Row="3" Grid.Column="0"
+                   Text="Flags(default=none)："
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="FlagBox"
+                 Grid.Row="3" Grid.Column="1"
+                 Width="65"
+                 HorizontalAlignment="Left" />
+        <TextBlock Grid.Row="3" Grid.Column="2"
+                   Text="Modulation(default=0)："
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="ModBox"
+                 Grid.Row="3" Grid.Column="3"
+                 Width="65"
+                 HorizontalAlignment="Left" />
+    </Grid>
+</Window>

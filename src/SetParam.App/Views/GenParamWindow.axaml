@@ -1,0 +1,223 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SetParam.App.Ui"
+        x:Class="SetParam.App.Views.GenParamWindow"
+        Title="Generate oto.ini for VCV"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:3058-3249 / docs/ui-spec/03-play-gen.md <Generate oto.ini for VCV>.
+        顶层 2 列 x 6 行：左列 f(0)..f(4) 五行；右列 f(5) 占 row0-2、f(6) 占 row3-4；
+        最后一行 f(7) 跨两列、sticky nse（右对齐）。
+    -->
+    <Window.Styles>
+        <!-- Tk entry -width 10 / 35 / 28 -->
+        <Style Selector="TextBox.num10">
+            <Setter Property="Width" Value="65" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.num35">
+            <Setter Property="Width" Value="240" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.num28">
+            <Setter Property="Width" Value="190" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.unit">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="TextBlock.lbl">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+        </Style>
+        <Style Selector="TextBlock.arrow">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Styles>
+
+    <Grid ColumnDefinitions="Auto,Auto"
+          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+        <!-- ===== f(0)：初始设置（无标题 labelframe） ===== -->
+        <ui:TkGroupBox Grid.Row="0" Grid.Column="0">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto"
+                  RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="lbl"
+                           Text="Recording Tempo: " />
+                <TextBox x:Name="BpmBox" Grid.Row="0" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2"
+                           Classes="unit" Text="Unit: bpm" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Classes="lbl"
+                           Text="Utterance Start: " />
+                <TextBox x:Name="StartBox" Grid.Row="1" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Classes="unit"
+                           Text="Unit: " />
+                <ComboBox x:Name="StartUnitCombo" Grid.Row="1" Grid.Column="3"
+                          VerticalAlignment="Center">
+                    <ComboBoxItem Content="msec" />
+                    <ComboBoxItem Content="beat" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(1)：初始化按钮 frame ===== -->
+        <Grid Grid.Row="1" Grid.Column="0"
+              Margin="5,0,5,0"
+              ColumnDefinitions="Auto,Auto"
+              RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Classes="arrow" Text="VV VV" />
+            <Button Grid.Row="1" Grid.Column="0"
+                    Content="Initialise according to Recording Tempo"
+                    HorizontalAlignment="Stretch"
+                    Click="OnInitialise" />
+            <Button Grid.Row="1" Grid.Column="1"
+                    Content="Get the currently displayed setting"
+                    HorizontalAlignment="Stretch"
+                    Click="OnGetCurrentSetting" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Classes="arrow" Text="VV VV" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Classes="arrow" Text="VV VV" />
+        </Grid>
+
+        <!-- ===== f(2)：msec 单位参数（无标题 labelframe） ===== -->
+        <ui:TkGroupBox Grid.Row="2" Grid.Column="0">
+            <Grid ColumnDefinitions="Auto,Auto,Auto"
+                  RowDefinitions="Auto,Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="lbl" Text="Overlap: " />
+                <TextBox x:Name="OverlapBox" Grid.Row="0" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Classes="unit" Text="Unit: msec" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Classes="lbl" Text="Pre-utterance: " />
+                <TextBox x:Name="PreUtteranceBox" Grid.Row="1" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Classes="unit" Text="Unit: msec" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Classes="lbl" Text="Consonant: " />
+                <TextBox x:Name="ConsonantBox" Grid.Row="2" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="2" Grid.Column="2" Classes="unit" Text="Unit: msec" />
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Classes="lbl" Text="Right Blank: " />
+                <TextBox x:Name="RightBlankBox" Grid.Row="3" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="3" Grid.Column="2" Classes="unit" Text="Unit: msec" />
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(3)：自动校正 1（labelwidget 为 checkbutton） ===== -->
+        <ui:TkGroupBox Grid.Row="3" Grid.Column="0">
+            <ui:TkGroupBox.Header>
+                <CheckBox x:Name="AutoAdjustRenCheck"
+                          Content="Use Parameter Auto Correction 1 (based on power)"
+                          Click="OnAutoAdjustRenClick" />
+            </ui:TkGroupBox.Header>
+            <Grid ColumnDefinitions="Auto,Auto,Auto"
+                  RowDefinitions="Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="lbl"
+                           Text="Power Hollow before Pre-Utterance: " />
+                <TextBox x:Name="VLowBox" Grid.Row="0" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Classes="unit" Text="unit: dB" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Classes="lbl"
+                           Text="Search Range for Pre-Utterance: " />
+                <TextBox x:Name="SRangeBox" Grid.Row="1" Grid.Column="1" Classes="num10" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Classes="unit" Text="Unit: msec" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Text="* F0 and other power related parameters are also used." />
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(4)：自动校正 2（labelwidget 为 checkbutton） ===== -->
+        <ui:TkGroupBox Grid.Row="4" Grid.Column="0">
+            <ui:TkGroupBox.Header>
+                <CheckBox x:Name="AutoAdjustRen2Check"
+                          Content="Use Parameter Auto Correction 2 (based on MFCC, takes long time)"
+                          Click="OnAutoAdjustRen2Click" />
+            </ui:TkGroupBox.Header>
+            <Grid ColumnDefinitions="Auto,Auto,Auto"
+                  RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="lbl" Text="Option" />
+                <TextBox x:Name="AutoAdjustRen2OptBox"
+                         Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                         Classes="num35" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Classes="lbl" Text="Target Morae" />
+                <TextBox x:Name="AutoAdjustRen2PatternBox"
+                         Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                         Classes="num35" />
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(5)：Alias Setting，占 row0-2 ===== -->
+        <ui:TkGroupBox Grid.Row="0" Grid.Column="1" Grid.RowSpan="3"
+                       Header="Alias Setting">
+            <Grid ColumnDefinitions="Auto,Auto"
+                  RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="lbl" Text="Suffix:" />
+                <TextBox x:Name="SuffixBox" Grid.Row="0" Grid.Column="1" Classes="num10"
+                         HorizontalAlignment="Left" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Text="* Append Serial Numbers to Identify Duplicate Aliases?" />
+
+                <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                            Orientation="Horizontal" HorizontalAlignment="Right">
+                    <RadioButton x:Name="AliasMaxNoRadio" GroupName="useAliasMax"
+                                 Content="No (Aliases Remain Duplicate.)" />
+                    <RadioButton x:Name="AliasMaxYesRadio" GroupName="useAliasMax"
+                                 Content="Yes (Append Serial Numbers.)" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Classes="lbl"
+                           Text="Maximum of Serial Number (0=Unlimited)" />
+                <TextBox x:Name="AliasMaxBox" Grid.Row="3" Grid.Column="1" Classes="num10"
+                         HorizontalAlignment="Left" />
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Text="Repetition Alias Priority List (reclist or oto.ini): " />
+
+                <Grid Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2"
+                      ColumnDefinitions="Auto,Auto,Auto"
+                      HorizontalAlignment="Right">
+                    <TextBox x:Name="AliasRecListBox"
+                             Grid.Column="0"
+                             Classes="num28"
+                             VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="Select"
+                            VerticalAlignment="Center" Click="OnSelectAliasRecList" />
+                    <Button Grid.Column="2" Content="Reset"
+                            VerticalAlignment="Center" Click="OnResetAliasRecList" />
+                </Grid>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(6)：下划线设置，占 row3-4 ===== -->
+        <ui:TkGroupBox Grid.Row="3" Grid.Column="1" Grid.RowSpan="2"
+                       Header="Setting for the underscore within file name">
+            <StackPanel Orientation="Vertical" HorizontalAlignment="Left">
+                <RadioButton x:Name="UnderScoreIgnoreRadio" GroupName="underScoreMode"
+                             Content="Ignore" />
+                <RadioButton x:Name="UnderScoreRestRadio" GroupName="underScoreMode"
+                             Content="Consider as Rest" />
+                <RadioButton x:Name="UnderScoreDelimiterRadio" GroupName="underScoreMode"
+                             Content="Consider as Delimiter" />
+            </StackPanel>
+        </ui:TkGroupBox>
+
+        <!-- ===== f(7)：执行按钮，跨两列、sticky nse ===== -->
+        <StackPanel Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="5,0,5,0">
+            <Button x:Name="GenerateButton" Content="Generate Params" Click="OnGenerate" />
+            <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel" />
+        </StackPanel>
+    </Grid>
+</Window>

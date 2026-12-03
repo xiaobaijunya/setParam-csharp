@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <!-- 发布形态：NativeAOT。
+         注意：PublishAot 不写死在 csproj 里——它会让普通 build 的 runtimeconfig 也带
+         IsDynamicCodeSupported=false（JIT 启动计时被误标成 AOT，反射/JSON 行为也会变）。
+         AOT 只在发布时通过命令行开启，详见 scripts/publish-aot.ps1。 -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootAllApplicationAssemblies>true</RootAllApplicationAssemblies>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+
+    <!-- 与旧版可执行文件同名，插件模式（UTAU 传参启动）依赖这个约定 -->
+    <AssemblyName>setParam</AssemblyName>
+    <RootNamespace>SetParam.App</RootNamespace>
+    <Product>setParam</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+      <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+      <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SetParam.Core\SetParam.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 旧版 MFCC 二次修正工具（GPLv2，随 setParam 发行） -->
+    <Content Include="tools\modifyPre.exe;tools\mfcc.exe">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- 单文件发布时 Content 可能不进入 publish 目录；显式复制运行所需工具。 -->
+  <Target Name="CopyRuntimeToolsToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\modifyPre.exe" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\mfcc.exe" />
+      <_PublishPdbFiles Include="$(PublishDir)**\*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_RuntimeToolFiles)" DestinationFolder="$(PublishDir)tools"
+          SkipUnchangedFiles="true" />
+    <Delete Files="@(_PublishPdbFiles)" />
+  </Target>
+</Project>

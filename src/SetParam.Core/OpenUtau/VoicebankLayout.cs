@@ -1,0 +1,99 @@
+using SetParam.Core.Oto;
+
+namespace SetParam.Core.OpenUtau;
+
+/// <summary>声库里的一个 oto.ini（一个音阶目录 = 一个标签页）。</summary>
+public sealed record VoicebankOtoSet(string Name, string Directory, OtoFile File)
+{
+    /// <summary>该 oto.ini 里第一个条目的 wav 全路径；没有条目时为 null。</summary>
+    public string? FirstWavPath => File.Entries.Count == 0
+        ? null
+        : Path.Combine(Directory, File.Entries[0].FileName);
+}
+
+public sealed record VoicebankScanResult(
+    string Root,
+    IReadOnlyList<VoicebankOtoSet> Sets,
+    IReadOnlyList<string> Errors);
+
+/// <summary>
+/// 声库目录结构：根目录 = <c>character.txt</c> / <c>character.yaml</c> 所在目录
+/// （OpenUtau <c>VoicebankLoader</c> 的规则）；根目录下递归收集所有 oto.ini。
+/// 没有 character 文件时退回当前 oto 目录（用户确认）。
+/// </summary>
+public static class VoicebankLayout
+{
+    private static readonly string[] CharacterFiles = ["character.txt", "character.yaml"];
+
+    /// <summary>从 oto 所在目录向上找声库根；找不到时返回 <paramref name="startDirectory"/>。</summary>
+    public static string ResolveRoot(string startDirectory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(startDirectory);
+
+        var current = new DirectoryInfo(Path.GetFullPath(startDirectory));
+        while (current is not null)
+        {
+            if (CharacterFiles.Any(name => File.Exists(Path.Combine(current.FullName, name))))
+            {
+                return current.FullName;
+            }
+
+            current = current.Parent;
+        }
+
+        return Path.GetFullPath(startDirectory);
+    }
+
+    /// <summary>加载根目录下所有 oto.ini，按相对路径命名（根目录为空串）。</summary>
+    public static VoicebankScanResult LoadAll(string root)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(root);
+        root = Path.GetFullPath(root);
+
+        var sets = new List<VoicebankOtoSet>();
+        var errors = new List<string>();
+
+        if (!Directory.Exists(root))
+        {
+            return new VoicebankScanResult(root, sets, [$"目录不存在：{root}"]);
+        }
+
+        IEnumerable<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(root, "oto.ini", SearchOption.AllDirectories);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new VoicebankScanResult(root, sets, [$"枚举失败：{ex.Message}"]);
+        }
+
+        foreach (var path in files)
+        {
+            try
+            {
+                var encoding = EncodingDetector.DetectFile(path);
+                var oto = OtoFile.Load(path, encoding.Encoding, loadComments: false);
+                var dir = Path.GetDirectoryName(path)!;
+                var name = Path.GetRelativePath(root, dir).Replace('\\', '/');
+                if (name == ".")
+                {
+                    name = string.Empty;
+                }
+
+                sets.Add(new VoicebankOtoSet(name, dir, oto));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                errors.Add($"{path}: {ex.Message}");
+            }
+        }
+
+        sets.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        return new VoicebankScanResult(root, sets, errors);
+    }
+
+    /// <summary>把 OpenUtau 的 <c>parentFolderName</c> 规范化成我们的 Set.Name（斜杠统一、去掉首尾斜杠）。</summary>
+    public static string NormalizeSetName(string? name)
+        => (name ?? string.Empty).Replace('\\', '/').Trim('/');
+}

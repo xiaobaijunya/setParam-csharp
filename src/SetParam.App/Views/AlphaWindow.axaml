@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.AlphaWindow"
+        Title="Transparency Setting"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12"
+        Topmost="True"
+        ShowInTaskbar="False">
+    <!--
+        proc-setParam.tcl:10409-10428 / docs/ui-spec/04-search-io.md <Transparency Setting (setAlphaWindow)>.
+        窗口内只有 1 个 scale：-orient horiz -from 0.1 -to 1 -res 0.01 -showvalue 1 -command _changeAlpha。
+        Topmost=True / ShowInTaskbar=False 对应旧版 -topmost 1 -toolwindow 1。
+        旧版位置不是居中：x=(主窗宽+主窗x)/2, y=(主窗高+主窗y)/2，代码里在 Opened 复刻该公式。
+    -->
+    <Grid HorizontalAlignment="Left" RowDefinitions="Auto,Auto">
+        <!-- scale 的 -showvalue 1：数值显示在滑块上方右端 -->
+        <TextBlock x:Name="AlphaValueText"
+                   Grid.Row="0"
+                   Text="1"
+                   HorizontalAlignment="Right"
+                   Margin="0,0,4,0" />
+        <Slider x:Name="AlphaSlider"
+                Grid.Row="1"
+                Width="100"
+                Minimum="0.1" Maximum="1"
+                TickFrequency="0.01" IsSnapToTickEnabled="True" />
+    </Grid>
+</Window>

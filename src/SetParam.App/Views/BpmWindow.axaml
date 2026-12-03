@@ -1,0 +1,57 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.BpmWindow"
+        Title="Time Axis Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12"
+        Topmost="True">
+    <!--
+        proc-setParam.tcl:2720-2796 / docs/ui-spec/03-play-gen.md <Time Axis Settings>.
+        pack 顶层：radio 行 → Tempo/Offset 行 → 按钮行。
+        按钮 pack -side right 的入包顺序是 Cancel → Apply → OK，视觉从左到右：OK、Apply、Cancel。
+    -->
+    <StackPanel Orientation="Vertical">
+        <!-- .bpmWindow.fr : 两个 radio，pack -side left -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <RadioButton x:Name="SecondRadio" GroupName="timeUnit" Content="Second" />
+            <RadioButton x:Name="BarRadio" GroupName="timeUnit" Content="Musical Bar" />
+        </StackPanel>
+
+        <!-- .bpmWindow.f : 2 行 3 列 grid -->
+        <Grid ColumnDefinitions="Auto,Auto,Auto"
+              RowDefinitions="Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0"
+                       Text="Tempo="
+                       VerticalAlignment="Center" />
+            <TextBox x:Name="BpmBox"
+                     Grid.Row="0" Grid.Column="1"
+                     Width="65"
+                     HorizontalAlignment="Left" />
+            <TextBlock Grid.Row="0" Grid.Column="2"
+                       Text="(BPM)"
+                       VerticalAlignment="Center" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0"
+                       Text="Offset="
+                       VerticalAlignment="Center" />
+            <TextBox x:Name="OffsetBox"
+                     Grid.Row="1" Grid.Column="1"
+                     Width="65"
+                     HorizontalAlignment="Left" />
+            <TextBlock Grid.Row="1" Grid.Column="2"
+                       Text="(sec)"
+                       VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- pack becancel bapply bok -side right -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="OK" Click="OnOk" />
+            <Button Content="Apply" Click="OnApply" />
+            <Button Content="Cancel" Click="OnCancel" />
+        </StackPanel>
+    </StackPanel>
+</Window>

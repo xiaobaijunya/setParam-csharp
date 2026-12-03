@@ -1,0 +1,42 @@
+# .NET / Avalonia
+bin/
+obj/
+publish/
+publish-aot/
+TestResults/
+*.user
+*.suo
+*.userprefs
+.vs/
+.idea/
+*.DotSettings.user
+
+# 构建产物与日志
+*.pdb
+*.log
+Debug/
+Release/
+artifacts/
+
+# 旧版发行包与旧版参考（仅本地对照，不随仓库分发）
+setParam-english-4.0-b170506/
+setParam-4.0-b200412/
+docs/reference-utf8/
+docs/reference-old-ui/
+
+# 临时/缓存
+.cache/
+setParam-backup*.ini
+setParam-session.json
+tmp*.ini
+
+# 打包与压缩包（旧版发行包有解压目录，zip 是冗余副本）
+*.zip
+*.7z
+*.nupkg
+
+sandbox-run/
+artifacts/sandbox-run/
+
+sandbox-command.txt
+

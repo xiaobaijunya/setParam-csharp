@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ChangeCellWindow"
+        Title="Change about Selected Cells"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:1714-1786 / docs/ui-spec/02-edit-tools.md <Change about Selected Cells>.
+        .chaWindow 下 5 个 frame（-padx 5 -pady 5）依次 pack，每个 frame 按自身宽度居中。
+    -->
+    <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+        <!-- .chaWindow.f : 4 个 radio 在同一行（grid row0 col0-3，无间距） -->
+        <StackPanel Orientation="Horizontal" Margin="5" HorizontalAlignment="Center">
+            <RadioButton x:Name="AdditionRadio" GroupName="ccMode" Content="Addition" />
+            <RadioButton x:Name="SubtractionRadio" GroupName="ccMode" Content="Subtraction" />
+            <RadioButton x:Name="SetToRadio" GroupName="ccMode" Content="Set to" />
+            <RadioButton x:Name="ConvertToIntegerRadio" GroupName="ccMode" Content="Convert to Integer" />
+        </StackPanel>
+
+        <!-- .chaWindow.f1 : "Value: " + entry -->
+        <Grid Margin="5" HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto">
+            <TextBlock Text="Value: " VerticalAlignment="Center" />
+            <TextBox x:Name="CcValEntry" Grid.Column="1" Width="150" TextChanged="OnCcValChanged" />
+        </Grid>
+
+        <!-- .chaWindow.f2 : 小标题 -->
+        <StackPanel Margin="5" HorizontalAlignment="Center">
+            <TextBlock Text="&lt;Scope Restriction&gt;" />
+        </StackPanel>
+
+        <!-- .chaWindow.f3 : 4 个限制模式 radio，同一行 -->
+        <StackPanel Orientation="Horizontal" Margin="5" HorizontalAlignment="Center">
+            <RadioButton x:Name="RestrictUnrestrictedRadio" GroupName="restrictMode" Content="Unrestricted" />
+            <RadioButton x:Name="RestrictEqualRadio" GroupName="restrictMode" Content="equal" />
+            <RadioButton x:Name="RestrictGreaterEqualRadio" GroupName="restrictMode" Content="Greater than or Equal" />
+            <RadioButton x:Name="RestrictLessEqualRadio" GroupName="restrictMode" Content="Less than of Equal" />
+        </StackPanel>
+
+        <!-- .chaWindow.f4 : "Restiction Value: " + entry -->
+        <Grid Margin="5" HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto">
+            <TextBlock Text="Restiction Value: " VerticalAlignment="Center" />
+            <TextBox x:Name="RValEntry" Grid.Column="1" Width="150" TextChanged="OnRValChanged" />
+        </Grid>
+
+        <!-- .chaWindow.f5 : Go / Cancel -->
+        <StackPanel Orientation="Horizontal" Margin="5" HorizontalAlignment="Center">
+            <Button Content="Go" Click="OnGo" />
+            <Button Content="Cancel" Click="OnCancel" />
+        </StackPanel>
+    </StackPanel>
+</Window>

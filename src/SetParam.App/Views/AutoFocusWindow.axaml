@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.AutoFocusWindow"
+        Title="Auto Focus Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:2348-2370 / docs/ui-spec/02-edit-tools.md <Auto Focus Settings>.
+        .afwindow.al frame 无内边距；7 个控件 pack -side top -anchor nw，单列、贴左上、无间距。
+        顺序必须照抄：S, O, P, C, E, none（与 zeroCross 的 S,C,E,P,O 不同）。
+        旧版没有 OK / Apply / Cancel 按钮。
+    -->
+    <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+        <TextBlock Text="Auto Focus Settings" HorizontalAlignment="Left" />
+
+        <RadioButton x:Name="RadioLeftBlank" GroupName="autoFocus"
+                     Content="Left Blank" HorizontalAlignment="Left" />
+        <RadioButton x:Name="RadioOverlap" GroupName="autoFocus"
+                     Content="Overlap" HorizontalAlignment="Left" />
+        <RadioButton x:Name="RadioPreUtterance" GroupName="autoFocus"
+                     Content="Pre-Utterance" HorizontalAlignment="Left" />
+        <RadioButton x:Name="RadioConsonant" GroupName="autoFocus"
+                     Content="Consonant" HorizontalAlignment="Left" />
+        <RadioButton x:Name="RadioRightBlank" GroupName="autoFocus"
+                     Content="Right Blank" HorizontalAlignment="Left" />
+        <RadioButton x:Name="RadioNone" GroupName="autoFocus"
+                     Content="no focus" HorizontalAlignment="Left" />
+    </StackPanel>
+</Window>

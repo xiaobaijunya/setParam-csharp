@@ -1,0 +1,58 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ReadUstWindow"
+        Title="Confirmed"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12"
+        Topmost="True">
+    <!--
+        proc-setParam.tcl:6455-6481 / docs/ui-spec/05-estimate-ust.md §4 <Confirmed>（readUstFile 的 .ruWindow）。
+        3 列 5 行的 grid：列 0 只放按钮、列 1 只放右对齐（sticky nes）的标签、列 2 只放 entry（sticky news）；
+        第 0 行 lq 跨 3 列并 -pady 5。b1 / bc 单独占 row 3 / row 4 的列 0，右方留白。
+        窗口标题在旧版就是 $t(.confm)="Confirmed"（key 复用，照抄不改）。
+    -->
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+          ColumnDefinitions="Auto,Auto,Auto">
+
+        <!-- row 0 .lq：-sticky news -columnspan 3 -pady 5（label 默认 anchor=center） -->
+        <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3"
+                   Margin="0,5,0,5"
+                   HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                   TextAlignment="Center"
+                   Text="Specify a ust-file, and make the minimum set of voices for rendering the song." />
+
+        <!-- row 1 .ll / .el -->
+        <TextBlock Grid.Row="1" Grid.Column="1"
+                   HorizontalAlignment="Right" VerticalAlignment="Center"
+                   Text="Limit of Duplicate Number(0=Unlimited)" />
+        <TextBox x:Name="LimitBox" Grid.Row="1" Grid.Column="2"
+                 Width="140" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+        <!-- row 2 .b0 / .le / .ec -->
+        <Button x:Name="InsertCommentButton" Grid.Row="2" Grid.Column="0"
+                Content="Insert comment into the necessary entries"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                Click="OnInsertComment" />
+        <TextBlock Grid.Row="2" Grid.Column="1"
+                   HorizontalAlignment="Right" VerticalAlignment="Center"
+                   Text="comment:" />
+        <TextBox x:Name="CommentBox" Grid.Row="2" Grid.Column="2"
+                 Width="140" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+        <!-- row 3 .b1（右方为空） -->
+        <Button x:Name="DeleteEntriesButton" Grid.Row="3" Grid.Column="0"
+                Content="Delete the unnecessary entries"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                Click="OnDeleteEntries" />
+
+        <!-- row 4 .bc（右方为空） -->
+        <Button x:Name="CancelButton" Grid.Row="4" Grid.Column="0"
+                Content="Cancel"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                Click="OnCancel" />
+    </Grid>
+</Window>

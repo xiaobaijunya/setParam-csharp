@@ -1,0 +1,191 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.EstimateParamWindow"
+        Title="Automatic Voice Parameter Estimation (CV diphones)"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:5712-6018 / docs/ui-spec/05-estimate-ust.md §1 <Automatic Voice Parameter Estimation (CV diphones)>.
+        .epwindow.al 用 pack（无选项），内部是 grid 21 行 × 5 列、sticky w、完全没有 padx/pady。
+        行 0-19 逐行照抄；行 20 是唯一 sticky we 的按钮条（4 个按钮在同一条 grid row 里等宽铺满）。
+        文案逐字来自 proc-text.tcl:243-273；单位标签是硬编码字面量 "(sec)" "(db)" "(sec) = " "(sample)"。
+    -->
+    <Window.Styles>
+        <!-- Tk entry -width 未指定 → 默认 20 字符 -->
+        <Style Selector="TextBox.ent">
+            <Setter Property="Width" Value="140" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.unit">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk button -relief flat：没有边框，只有文字（.f0.t / S / O / P / C / E） -->
+        <Style Selector="Button.flat">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="2,0" />
+            <Setter Property="MinHeight" Value="18" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+        <Style Selector="Button.flat:pointerover">
+            <Setter Property="Background" Value="#E8E8E8" />
+        </Style>
+        <Style Selector="Button.flat:pressed">
+            <Setter Property="Background" Value="#D8D8D8" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+          ColumnDefinitions="Auto,Auto,Auto,Auto,Auto">
+
+        <!-- row 0 .f0：checkbutton（无 -text）+ flat button，pack -side left，中间无间距 -->
+        <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="PreEstimateCheck" VerticalAlignment="Center"
+                      Click="OnPreEstimateToggled" />
+            <Button x:Name="PreEstimateButton" Classes="flat"
+                    Content="Automatically Set Each Parameters"
+                    Click="OnPreEstimateButton" />
+        </StackPanel>
+
+        <!-- row 1 .lfl / .efl / .lflu -->
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Frame Length" VerticalAlignment="Center" />
+        <TextBox x:Name="FrameLengthBox" Grid.Row="1" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Classes="unit" Text="(sec)" />
+
+        <!-- row 2 .lem / .eem -->
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="Pre-emphasis" VerticalAlignment="Center" />
+        <TextBox x:Name="PreEmphasisBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Classes="ent" />
+
+        <!-- row 3 .lwl / .ewlSec / .lwlSec -->
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="Power Sampling Window Width" VerticalAlignment="Center" />
+        <TextBox x:Name="WindowLengthBox" Grid.Row="3" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2" Classes="unit" Text="(sec)" />
+
+        <!-- row 4 .lwn / .mwn（tk_optionMenu：5 项，顺序即源码顺序） -->
+        <TextBlock Grid.Row="4" Grid.Column="0" Text="Window Type" VerticalAlignment="Center" />
+        <ComboBox x:Name="WindowTypeCombo" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3"
+                  HorizontalAlignment="Left">
+            <ComboBoxItem Content="Hamming" />
+            <ComboBoxItem Content="Hanning" />
+            <ComboBoxItem Content="Bartlett" />
+            <ComboBoxItem Content="Blackman" />
+            <ComboBoxItem Content="Rectangle" />
+        </ComboBox>
+
+        <!-- row 5 .lhp / .ehp / .chp -->
+        <TextBlock Grid.Row="5" Grid.Column="0" Text="High-Pass-Filter Target" VerticalAlignment="Center" />
+        <TextBox x:Name="HpfBox" Grid.Row="5" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="5" Grid.Column="2" Grid.ColumnSpan="3" Classes="unit" Text="(Forward Match)" />
+
+        <!-- row 6 .llp / .elp / .clp -->
+        <TextBlock Grid.Row="6" Grid.Column="0" Text="Low-Pass-Filter Target" VerticalAlignment="Center" />
+        <TextBox x:Name="LpfBox" Grid.Row="6" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="6" Grid.Column="2" Grid.ColumnSpan="3" Classes="unit" Text="(Forward Match)" />
+
+        <!-- row 7 .lhi / .ehi / .lhiu -->
+        <TextBlock Grid.Row="7" Grid.Column="0" Text="Minimum Power during Utterance" VerticalAlignment="Center" />
+        <TextBox x:Name="UttHighBox" Grid.Row="7" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="7" Grid.Column="2" Grid.ColumnSpan="2" Classes="unit" Text="(db)" />
+
+        <!-- row 8 .lul / .eulSec / .lulSec / .lulSamp / .lulSampu -->
+        <TextBlock Grid.Row="8" Grid.Column="0" Text="Minimum Utterance Duration" VerticalAlignment="Center" />
+        <TextBox x:Name="UttLengthSecBox" Grid.Row="8" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="8" Grid.Column="2" Classes="unit" Text="(sec) =&#x20;" />
+        <TextBlock x:Name="UttLengthSamplesLabel" Grid.Row="8" Grid.Column="3" Classes="unit" Text="2" />
+        <TextBlock Grid.Row="8" Grid.Column="4" Classes="unit" Text="(sample)" />
+
+        <!-- row 9 .lkp / .ekp / .lkpu -->
+        <TextBlock Grid.Row="9" Grid.Column="0" Text="Utterance Power Jitter" VerticalAlignment="Center" />
+        <TextBox x:Name="UttKeepBox" Grid.Row="9" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="9" Grid.Column="2" Grid.ColumnSpan="2" Classes="unit" Text="(db)" />
+
+        <!-- row 10 .llw / .elw / .llwu -->
+        <TextBlock Grid.Row="10" Grid.Column="0" Text="Maximum Power during Silence" VerticalAlignment="Center" />
+        <TextBox x:Name="UttLowBox" Grid.Row="10" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="10" Grid.Column="2" Grid.ColumnSpan="2" Classes="unit" Text="(db)" />
+
+        <!-- row 11 .lmv / .emvSec / .lmvSec -->
+        <TextBlock Grid.Row="11" Grid.Column="0" Text="Minimum Power of Vowel" VerticalAlignment="Center" />
+        <TextBox x:Name="VLowBox" Grid.Row="11" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="11" Grid.Column="2" Classes="unit" Text="(db)" />
+
+        <!-- row 12 .lsl / .eslSec / .lslSec / .lslSamp / .lslSampu（原文 Durationn 双 n） -->
+        <TextBlock Grid.Row="12" Grid.Column="0" Text="Minimum Silence Durationn" VerticalAlignment="Center" />
+        <TextBox x:Name="SilLengthSecBox" Grid.Row="12" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="12" Grid.Column="2" Classes="unit" Text="(sec) =&#x20;" />
+        <TextBlock x:Name="SilLengthSamplesLabel" Grid.Row="12" Grid.Column="3" Classes="unit" Text="0" />
+        <TextBlock Grid.Row="12" Grid.Column="4" Classes="unit" Text="(sample)" />
+
+        <!-- row 13 .lmc / .emcSec / .lmcSec -->
+        <TextBlock Grid.Row="13" Grid.Column="0" Text="Minimum Consonant length" VerticalAlignment="Center" />
+        <TextBox x:Name="MinConsonantBox" Grid.Row="13" Grid.Column="1" Classes="ent" />
+        <TextBlock Grid.Row="13" Grid.Column="2" Classes="unit" Text="(sec)" />
+
+        <!-- row 14 .lol / .eol（只有两列，右侧无单位标签） -->
+        <TextBlock Grid.Row="14" Grid.Column="0" Text="Position Ratio of Overlap" VerticalAlignment="Center" />
+        <TextBox x:Name="OvlRatioBox" Grid.Row="14" Grid.Column="1" Classes="ent" />
+
+        <!-- row 15 .lop / .bop（原文 Estipation） -->
+        <TextBlock Grid.Row="15" Grid.Column="0" Text="Overlap Estipation Target" VerticalAlignment="Center" />
+        <Button x:Name="EditOvlPatternButton" Grid.Row="15" Grid.Column="1"
+                Content="Edit" HorizontalAlignment="Left" Click="OnEditOvlPattern" />
+
+        <!-- row 16 .lf0：跨 3 列、左对齐、像脚注 -->
+        <TextBlock Grid.Row="16" Grid.Column="0" Grid.ColumnSpan="3"
+                   Text="* The F0 extraction parameters are also used." VerticalAlignment="Center" />
+
+        <!-- row 17 .l17 / .fs17 / .fo17（S、O） -->
+        <TextBlock Grid.Row="17" Grid.Column="0" Text="Estimation Target" VerticalAlignment="Center" />
+        <StackPanel Grid.Row="17" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="SCheck" VerticalAlignment="Center" Click="OnToggleS" />
+            <Button Classes="flat" Content="Left Blank" Click="OnToggleS" />
+        </StackPanel>
+        <StackPanel Grid.Row="17" Grid.Column="2" Grid.ColumnSpan="3"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="OCheck" VerticalAlignment="Center" Click="OnToggleO" />
+            <Button Classes="flat" Content="Overlap" Click="OnToggleO" />
+        </StackPanel>
+
+        <!-- row 18 .fp18 / .fe18（P、C；列 0 空） -->
+        <StackPanel Grid.Row="18" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="PCheck" VerticalAlignment="Center" Click="OnToggleP" />
+            <Button Classes="flat" Content="Pre-Utterance" Click="OnToggleP" />
+        </StackPanel>
+        <StackPanel Grid.Row="18" Grid.Column="2" Grid.ColumnSpan="3"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CCheck" VerticalAlignment="Center" Click="OnToggleC" />
+            <Button Classes="flat" Content="Consonant" Click="OnToggleC" />
+        </StackPanel>
+
+        <!-- row 19 .fe19（E；列 0 空，从列 1 起跨到列 4） -->
+        <StackPanel Grid.Row="19" Grid.Column="1" Grid.ColumnSpan="3"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="ECheck" VerticalAlignment="Center" Click="OnToggleE" />
+            <Button Classes="flat" Content="Right Blank" Click="OnToggleE" />
+        </StackPanel>
+
+        <!-- row 20 .f20：唯一 sticky we 的行；4 个按钮同处 grid row 0 / 列 0-3，等宽铺满整行 -->
+        <Grid x:Name="ActionButtonsGrid" Grid.Row="20" Grid.Column="0" Grid.ColumnSpan="5"
+              ColumnDefinitions="*,*,*,*">
+            <Button x:Name="ApplyAllButton" Grid.Column="0"
+                    Content="Apply to All WAV Files"
+                    HorizontalAlignment="Stretch" Click="OnApplyAll" />
+            <Button x:Name="ApplySelectedButton" Grid.Column="1"
+                    Content="Apply to Selected WAV Files"
+                    HorizontalAlignment="Stretch" Click="OnApplySelected" />
+            <Button Grid.Column="2"
+                    Content="Reset to Default Setting"
+                    HorizontalAlignment="Stretch" Click="OnResetDefault" />
+            <Button Grid.Column="3"
+                    Content="Cancel"
+                    HorizontalAlignment="Stretch" Click="OnCancel" />
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,391 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SetParam.App.Ui"
+        x:Class="SetParam.App.SettingsWindow"
+        Title="Advanced Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        旧版 setParam 4.0 的 settings() 对话框：
+        左右两列 labelframe（pack -side left），左列 <Waveform>/<Spectrum>/<Power>，
+        右列 <F0 (Pitch)> + 底部 OK/Apply/Cancel。所有文字逐字来自 proc-text.tcl。
+    -->
+    <Window.Styles>
+        <!-- Tk label -width 35 / 20 / 10 / 7 / 3 个字符（Tahoma 12 下约 6.5px/字符） -->
+        <Style Selector="TextBlock.lbl35">
+            <Setter Property="Width" Value="228" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.lbl20">
+            <Setter Property="Width" Value="130" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.lbl10">
+            <Setter Property="Width" Value="65" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.lbl3">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk entry -width 6 -->
+        <Style Selector="TextBox.num">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ComboBox.opt">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- Tk scale 默认 -length 100, -showvalue 0 -->
+        <Style Selector="Slider.tk">
+            <Setter Property="Width" Value="100" />
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.swatch">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="BorderBrush" Value="#707070" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Styles>
+
+    <Grid ColumnDefinitions="Auto,Auto">
+        <!-- .settings.l：pack -side left -anchor n -fill y -padx 2 -pady 2 -->
+        <StackPanel Grid.Column="0" Margin="2" VerticalAlignment="Top">
+            <!-- .settings.l.lf1 <Waveform> -->
+            <ui:TkGroupBox Header="&lt;Waveform&gt;">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Waveform Colour: " />
+                        <Border x:Name="WavColorSwatch" Classes="swatch" Background="Black">
+                            <TextBlock x:Name="WavColorText" Text="black"
+                                       Foreground="Black"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <Button x:Name="WavColorButton" Content="Colour Setting"
+                                VerticalAlignment="Center" Click="OnChooseWavColor" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl35" Text="Max Value of Vertical Axis(0-32768, 0=autoscale)" />
+                        <TextBox x:Name="WaveScaleBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl35" Text="Sampling Frequency [Hz]: " />
+                        <TextBox x:Name="SampleRateBox" Classes="num" />
+                    </StackPanel>
+                </StackPanel>
+            </ui:TkGroupBox>
+
+            <!-- .settings.l.lf2 <Spectrum> -->
+            <ui:TkGroupBox Header="&lt;Spectrum&gt;">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Spectrum Colour: " />
+                        <ComboBox x:Name="CmapCombo" Classes="opt">
+                            <ComboBoxItem Content="grey" />
+                            <ComboBoxItem Content="color1" />
+                            <ComboBoxItem Content="color2" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Maximum Frequency [Hz]: " />
+                        <TextBox x:Name="TopFreqBox" Classes="num" />
+                        <Slider x:Name="TopFreqSlider" Classes="tk"
+                                Minimum="0" Maximum="22050"
+                                TickFrequency="1" IsSnapToTickEnabled="True" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Brightness: " />
+                        <TextBox x:Name="BrightnessBox" Classes="num" />
+                        <Slider x:Name="BrightnessSlider" Classes="tk"
+                                Minimum="-100" Maximum="100"
+                                TickFrequency="0.1" IsSnapToTickEnabled="True" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Contrast: " />
+                        <TextBox x:Name="ContrastBox" Classes="num" />
+                        <Slider x:Name="ContrastSlider" Classes="tk"
+                                Minimum="-100" Maximum="100"
+                                TickFrequency="0.1" IsSnapToTickEnabled="True" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="FFT Length [sample]: " />
+                        <ComboBox x:Name="FftLenCombo" Classes="opt">
+                            <ComboBoxItem Content="8" />
+                            <ComboBoxItem Content="16" />
+                            <ComboBoxItem Content="32" />
+                            <ComboBoxItem Content="64" />
+                            <ComboBoxItem Content="128" />
+                            <ComboBoxItem Content="256" />
+                            <ComboBoxItem Content="512" />
+                            <ComboBoxItem Content="1024" />
+                            <ComboBoxItem Content="2048" />
+                            <ComboBoxItem Content="4096" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Window Width [sample]: " />
+                        <TextBox x:Name="WinLenBox" Classes="num" />
+                        <Slider x:Name="WinLenSlider" Classes="tk"
+                                Minimum="8" Maximum="4096"
+                                TickFrequency="1" IsSnapToTickEnabled="True" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Pre-emphasis: " />
+                        <TextBox x:Name="PreEmphBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Window Type" />
+                        <ComboBox x:Name="WindowCombo" Classes="opt">
+                            <ComboBoxItem Content="Hamming" />
+                            <ComboBoxItem Content="Hanning" />
+                            <ComboBoxItem Content="Bartlett" />
+                            <ComboBoxItem Content="Blackman" />
+                            <ComboBoxItem Content="Rectangle" />
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </ui:TkGroupBox>
+
+            <!-- .settings.l.lf3 <Power> -->
+            <ui:TkGroupBox Header="&lt;Power&gt;">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Power Curve Colour: " />
+                        <Border x:Name="PowColorSwatch" Classes="swatch" Background="Blue">
+                            <TextBlock x:Name="PowColorText" Text="blue"
+                                       Foreground="Black"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <Button x:Name="PowColorButton" Content="Colour Setting"
+                                VerticalAlignment="Center" Click="OnChoosePowColor" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Power Sampling Unit [sec]: " />
+                        <TextBox x:Name="PowerFrameLengthBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Pre-emphasis: " />
+                        <TextBox x:Name="PowerPreEmphBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Window Width [sec]: " />
+                        <TextBox x:Name="PowerWinLengthBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Window Type: " />
+                        <ComboBox x:Name="PowerWindowCombo" Classes="opt">
+                            <ComboBoxItem Content="Hamming" />
+                            <ComboBoxItem Content="Hanning" />
+                            <ComboBoxItem Content="Bartlett" />
+                            <ComboBoxItem Content="Blackman" />
+                            <ComboBoxItem Content="Rectangle" />
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </ui:TkGroupBox>
+        </StackPanel>
+
+        <!-- .settings.r：pack -side left -anchor n -fill both -expand true -padx 2 -pady 2 -->
+        <DockPanel Grid.Column="1" Margin="2" LastChildFill="False">
+            <!-- .settings.r.lf4 <F0 (Pitch)> -->
+            <ui:TkGroupBox DockPanel.Dock="Top" Header="&lt;F0 (Pitch)&gt;">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="F0 Curve Colour: " />
+                        <Border x:Name="F0ColorSwatch" Classes="swatch" Background="Blue">
+                            <TextBlock x:Name="F0ColorText" Text="blue"
+                                       Foreground="Black"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <Button x:Name="F0ColorButton" Content="Colour Setting"
+                                VerticalAlignment="Center" Click="OnChooseF0Color" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Analysis Algorithm: " />
+                        <ComboBox x:Name="F0MethodCombo" Classes="opt">
+                            <ComboBoxItem Content="ESPS" />
+                            <ComboBoxItem Content="AMDF" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="F0 Sampling Frequency [sec]: " />
+                        <TextBox x:Name="F0FrameLengthBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Window Width [sec]: " />
+                        <TextBox x:Name="F0WinLengthBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Maximum F0 [Hz]: " />
+                        <TextBox x:Name="F0MaxBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Minimum F0 [Hz]: " />
+                        <TextBox x:Name="F0MinBox" Classes="num" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="lbl20" Text="Display Unit: " />
+                        <ComboBox x:Name="F0UnitCombo" Classes="opt">
+                            <ComboBoxItem Content="Hz" />
+                            <ComboBoxItem Content="semitone" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- .settings.r.lf4.p7：labelframe -labelwidget 是 checkbutton（-relief ridge） -->
+                    <ui:TkGroupBox Margin="0">
+                        <ui:TkGroupBox.Header>
+                            <CheckBox x:Name="F0FixRangeCheck" Content="Fix Display Area: " />
+                        </ui:TkGroupBox.Header>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Classes="lbl10" Text="Maximum: " />
+                                <ComboBox x:Name="F0ShowMaxToneCombo" Classes="opt">
+                                    <ComboBoxItem Content="C" />
+                                    <ComboBoxItem Content="C#" />
+                                    <ComboBoxItem Content="D" />
+                                    <ComboBoxItem Content="D#" />
+                                    <ComboBoxItem Content="E" />
+                                    <ComboBoxItem Content="F" />
+                                    <ComboBoxItem Content="F#" />
+                                    <ComboBoxItem Content="G" />
+                                    <ComboBoxItem Content="G#" />
+                                    <ComboBoxItem Content="A" />
+                                    <ComboBoxItem Content="A#" />
+                                    <ComboBoxItem Content="B" />
+                                </ComboBox>
+                                <ComboBox x:Name="F0ShowMaxOctaveCombo" Classes="opt">
+                                    <ComboBoxItem Content="2" />
+                                    <ComboBoxItem Content="3" />
+                                    <ComboBoxItem Content="4" />
+                                    <ComboBoxItem Content="5" />
+                                </ComboBox>
+                                <Button Content="Play" VerticalAlignment="Center" />
+                                <TextBlock x:Name="F0ShowMaxFreqLabel" Classes="lbl3" />
+                                <TextBlock Text="Hz" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Classes="lbl10" Text="Minimum: " />
+                                <ComboBox x:Name="F0ShowMinToneCombo" Classes="opt">
+                                    <ComboBoxItem Content="C" />
+                                    <ComboBoxItem Content="C#" />
+                                    <ComboBoxItem Content="D" />
+                                    <ComboBoxItem Content="D#" />
+                                    <ComboBoxItem Content="E" />
+                                    <ComboBoxItem Content="F" />
+                                    <ComboBoxItem Content="F#" />
+                                    <ComboBoxItem Content="G" />
+                                    <ComboBoxItem Content="G#" />
+                                    <ComboBoxItem Content="A" />
+                                    <ComboBoxItem Content="A#" />
+                                    <ComboBoxItem Content="B" />
+                                </ComboBox>
+                                <ComboBox x:Name="F0ShowMinOctaveCombo" Classes="opt">
+                                    <ComboBoxItem Content="2" />
+                                    <ComboBoxItem Content="3" />
+                                    <ComboBoxItem Content="4" />
+                                    <ComboBoxItem Content="5" />
+                                </ComboBox>
+                                <Button Content="Play" VerticalAlignment="Center" />
+                                <TextBlock x:Name="F0ShowMinFreqLabel" Classes="lbl3" />
+                                <TextBlock Text="Hz" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ui:TkGroupBox>
+
+                    <!-- .settings.r.lf4.p8：labelframe -labelwidget 是 checkbutton（-relief ridge） -->
+                    <ui:TkGroupBox>
+                        <ui:TkGroupBox.Header>
+                            <CheckBox x:Name="F0ShowToneLineCheck" Content="Show Key Grids" />
+                        </ui:TkGroupBox.Header>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Classes="lbl20" Text="Grid Colour: " />
+                                <Border x:Name="ToneLineColorSwatch" Classes="swatch" Background="#FFFFF0">
+                                    <TextBlock x:Name="ToneLineColorText" Text="#fffff0"
+                                               Foreground="Black"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <Button x:Name="ToneLineColorButton" Content="Colour Setting"
+                                        VerticalAlignment="Center" Click="OnChooseToneLineColor" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ui:TkGroupBox>
+
+                    <!-- .settings.r.lf4.p9：labelframe -labelwidget 是 checkbutton（-relief ridge） -->
+                    <ui:TkGroupBox>
+                        <ui:TkGroupBox.Header>
+                            <CheckBox x:Name="F0ShowTgtLineCheck" Content="Show Target Tone" />
+                        </ui:TkGroupBox.Header>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Classes="lbl10" Text="Target Tone: " />
+                                <ComboBox x:Name="F0TgtToneCombo" Classes="opt">
+                                    <ComboBoxItem Content="C" />
+                                    <ComboBoxItem Content="C#" />
+                                    <ComboBoxItem Content="D" />
+                                    <ComboBoxItem Content="D#" />
+                                    <ComboBoxItem Content="E" />
+                                    <ComboBoxItem Content="F" />
+                                    <ComboBoxItem Content="F#" />
+                                    <ComboBoxItem Content="G" />
+                                    <ComboBoxItem Content="G#" />
+                                    <ComboBoxItem Content="A" />
+                                    <ComboBoxItem Content="A#" />
+                                    <ComboBoxItem Content="B" />
+                                </ComboBox>
+                                <ComboBox x:Name="F0TgtOctaveCombo" Classes="opt">
+                                    <ComboBoxItem Content="2" />
+                                    <ComboBoxItem Content="3" />
+                                    <ComboBoxItem Content="4" />
+                                    <ComboBoxItem Content="5" />
+                                </ComboBox>
+                                <Button Content="Play" VerticalAlignment="Center" />
+                                <TextBlock x:Name="F0TgtFreqLabel" Classes="lbl3" />
+                                <TextBlock Text="Hz" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Classes="lbl20" Text="Target Tone Colour: " />
+                                <Border x:Name="TgtF0ColorSwatch" Classes="swatch" Background="Red">
+                                    <TextBlock x:Name="TgtF0ColorText" Text="red"
+                                               Foreground="Black"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <Button x:Name="TgtF0ColorButton" Content="Colour Setting"
+                                        VerticalAlignment="Center" Click="OnChooseTgtF0Color" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Parameter Change According to Target: "
+                                           VerticalAlignment="Center" />
+                                <Button Content="Go" VerticalAlignment="Center" Click="OnGo" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ui:TkGroupBox>
+                </StackPanel>
+            </ui:TkGroupBox>
+
+            <!-- .settings.r.f：pack -anchor e -side bottom -padx 2 -pady 2 -->
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal"
+                        HorizontalAlignment="Right" Margin="2">
+                <Button Content="OK" Width="52" Click="OnOk" />
+                <Button Content="Apply" Click="OnApply" />
+                <Button Content="Cancel" Click="OnCancel" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

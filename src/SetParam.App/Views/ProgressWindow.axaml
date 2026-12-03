@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ProgressWindow"
+        Title="now processing..."
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12"
+        ShowInTaskbar="False"
+        Topmost="True">
+    <!--
+        proc-setParam.tcl:6391-6450 / docs/ui-spec/05-estimate-ust.md §3 的 .progress。
+        旧版只有一个 ttk::progressbar：-length 200、-mode determinate、-maximum 默认 100，
+        pack 无选项（紧贴窗口）；没有 label、没有取消按钮。
+        旧版用 -toolwindow 1 / -topmost 1 / grab set（非 Darwin），这里用 ShowInTaskbar=False
+        + Topmost=True + ShowDialog 之外的 Show(owner)（进度窗不是 ShowDialog，否则主流程无法更新它）。
+    -->
+    <ProgressBar x:Name="Bar"
+                 Width="200"
+                 Minimum="0" Maximum="100" Value="0" />
+</Window>

@@ -1,0 +1,87 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example v1.0.0)'
+        required: true
+        type: string
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore setParam.slnx
+
+      - name: Build
+        run: dotnet build setParam.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test src/SetParam.Core.Tests/SetParam.Core.Tests.csproj -c Release --no-build
+
+      - name: Publish win-x64 (self-contained single file)
+        run: >
+          dotnet publish src/SetParam.App/SetParam.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o publish
+
+      - name: Package
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'publish/setParam.exe')) { throw 'publish/setParam.exe not found' }
+          Compress-Archive -Path 'publish/*' -DestinationPath 'setParam-csharp-win-x64.zip' -Force
+          Get-Item 'setParam-csharp-win-x64.zip' | Select-Object Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: setParam-csharp-win-x64
+          path: setParam-csharp-win-x64.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: setParam C# / Avalonia ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: setParam-csharp-win-x64.zip
+          body: |
+            C# / Avalonia 1:1 rewrite of [setParam](https://sourceforge.net/projects/setparam/).
+
+            ### Download
+            - `setParam-csharp-win-x64.zip` — Windows 10/11 x64, self-contained (no .NET runtime required)
+
+            ### Run
+            1. Unzip the archive.
+            2. Run `setParam.exe`.
+            3. Open your voicebank's `oto.ini`.
+
+            The archive includes `tools/modifyPre.exe` and `tools/mfcc.exe` for
+            GenParam's MFCC auto correction. See the repository README for known limitations.

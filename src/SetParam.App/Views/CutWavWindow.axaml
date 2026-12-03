@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.CutWavWindow"
+        Title="Trim wav Files"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:2136-2176 / docs/ui-spec/02-edit-tools.md <Trim wav Files>.
+        源码没有容器 frame，所有控件直接 grid 在 toplevel 上 → 没有任何外边距（贴窗口边缘）。
+    -->
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,Auto">
+        <!-- row 0: Head Cutoff / entry / sec -->
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Head Cutoff"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+        <TextBox x:Name="LEntry" Grid.Row="0" Grid.Column="1"
+                 MinWidth="150" TextChanged="OnHeadCutoffChanged" />
+        <TextBlock Grid.Row="0" Grid.Column="2" Text="sec"
+                   HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+        <!-- row 1: Tail Cutoff / entry / sec -->
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Tail Cutoff"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+        <TextBox x:Name="REntry" Grid.Row="1" Grid.Column="1"
+                 MinWidth="150" TextChanged="OnTailCutoffChanged" />
+        <TextBlock Grid.Row="1" Grid.Column="2" Text="sec"
+                   HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+        <!-- row 2: checkbutton（两行文本，-columnspan 3，无 sticky → 居中） -->
+        <CheckBox x:Name="AdjSeCheck" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                  HorizontalAlignment="Center"
+                  Content="Adjust R/L blank after trimming so that parameter positions do not move.&#10;(They move if cutoff length is longer than blank.)" />
+
+        <!-- row 3: 按钮 frame，pack -side left，整体居中 -->
+        <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
+                    Orientation="Horizontal" HorizontalAlignment="Center">
+            <Button Content="Go" Click="OnGo" />
+            <Button Content="Cancel" Click="OnCancel" />
+        </StackPanel>
+    </Grid>
+</Window>

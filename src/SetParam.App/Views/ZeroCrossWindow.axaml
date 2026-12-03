@@ -1,0 +1,60 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ZeroCrossWindow"
+        Title="Zero-cross correction"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:2267-2343 / docs/ui-spec/02-edit-tools.md <Zero-cross correction>.
+        .zerocross.al frame 无内边距；5 个 checkbutton 都没有 -text，文字由紧邻的 label 提供。
+        顺序照源码：S, C, E, P, O。
+    -->
+    <Grid HorizontalAlignment="Center"
+          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,Auto">
+        <!-- row 0: Correction Target + Left Blank -->
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Correction Target"
+                   HorizontalAlignment="Left" VerticalAlignment="Center" />
+        <StackPanel Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CheckLeftBlank" VerticalAlignment="Center" />
+            <TextBlock Text="Left Blank" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 1: Consonant -->
+        <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CheckConsonant" VerticalAlignment="Center" />
+            <TextBlock Text="Consonant" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 2: Right Blank -->
+        <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CheckRightBlank" VerticalAlignment="Center" />
+            <TextBlock Text="Right Blank" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 3: Pre-Utterance -->
+        <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CheckPreUtterance" VerticalAlignment="Center" />
+            <TextBlock Text="Pre-Utterance" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 4: Overlap -->
+        <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Left">
+            <CheckBox x:Name="CheckOverlap" VerticalAlignment="Center" />
+            <TextBlock Text="Overlap" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 5: 三个按钮各自撑满所在列 -->
+        <Button Grid.Row="5" Grid.Column="0" Content="Apply all wav files" Click="OnApplyAll" />
+        <Button Grid.Row="5" Grid.Column="1" Content="Apply selected region" Click="OnApplySelected" />
+        <Button Grid.Row="5" Grid.Column="2" Content="Cancel" Click="OnCancel" />
+    </Grid>
+</Window>

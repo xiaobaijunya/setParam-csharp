@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.ChangeAliasWindow"
+        Title="Change Aliases"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:1848-1931 / docs/ui-spec/02-edit-tools.md <Change Aliases>.
+        唯一 frame .traWindow.f（-padx 5 -pady 5）里逐行 grid；行 3 没有 -pady（源码如此）。
+        窗口宽度由最长的 tips 标签撑开，entry 为 -sticky we 所以随之拉长。
+    -->
+    <Grid Margin="5" ColumnDefinitions="Auto,*"
+          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+        <!-- row 0: Renaming Rule（无验证） -->
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Renaming Rule: "
+                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2" />
+        <TextBox x:Name="TransRuleEntry" Grid.Row="0" Grid.Column="1"
+                 MinWidth="150" Margin="0,2" />
+
+        <!-- row 1 -->
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Number of Letters to Remove from the Head"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2" />
+        <TextBox x:Name="DelPreEntry" Grid.Row="1" Grid.Column="1"
+                 MinWidth="150" Margin="0,2" TextChanged="OnDelPreChanged" />
+
+        <!-- row 2 -->
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="Number of Letters to Remove from the Tail"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2" />
+        <TextBox x:Name="DelPostEntry" Grid.Row="2" Grid.Column="1"
+                 MinWidth="150" Margin="0,2" TextChanged="OnDelPostChanged" />
+
+        <!-- row 3: 路径里是 .ll3，且本行 grid 没有 -pady -->
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="Maximum of %r (0=infinity)"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+        <TextBox x:Name="AliasMaxEntry" Grid.Row="3" Grid.Column="1"
+                 MinWidth="78" TextChanged="OnAliasMaxChanged" />
+
+        <!-- row 4: 执行 / 取消按钮组，整组靠右，三按钮首尾相接 -->
+        <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
+                    Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2">
+            <Button Content="Run for All Wav Files" Margin="0,2" Click="OnRunAll" />
+            <Button Content="Run for Selected Wav Files" Margin="0,2" Click="OnRunSelected" />
+            <Button Content="Cancel" Margin="0,2" Click="OnCancel" />
+        </StackPanel>
+
+        <!-- row 5-10: 说明文字，-columnspan 2 -sticky w -pady 2，不换行 -->
+        <TextBlock Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="%m = Lyric Name (ex: 'a', 'a ka')"
+                   HorizontalAlignment="Left" Margin="0,2" />
+        <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="%s = Suffix (ex: '2' of 'ka2')"
+                   HorizontalAlignment="Left" Margin="0,2" />
+        <TextBlock Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="%a = Alias Name"
+                   HorizontalAlignment="Left" Margin="0,2" />
+        <TextBlock Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="%f = File Name (w/o File Extention)"
+                   HorizontalAlignment="Left" Margin="0,2" />
+        <TextBlock Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="%r = Serial Number for Duplicate Alias"
+                   HorizontalAlignment="Left" Margin="0,2" />
+        <TextBlock Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="2"
+                   Text="(Example 1) When setting alias of 'a.wav' as 'a2', set the rule to '%f2' and leave other boxes blank."
+                   HorizontalAlignment="Left" Margin="0,2" />
+    </Grid>
+</Window>

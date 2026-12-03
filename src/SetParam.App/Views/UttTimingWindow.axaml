@@ -1,0 +1,93 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SetParam.App.Views.UttTimingWindow"
+        Title="Utterance Timing Check Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:2801-2871 / docs/ui-spec/03-play-gen.md <Utterance Timing Check Settings>.
+        5 列 x 5 行 grid；按钮 frame 跨 5 列、sticky es，内部 pack -side left：OK、Cancel、Apply。
+    -->
+    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
+          RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+        <!-- row 0: Click: / 点击音路径按钮，跨列 1-4 -->
+        <TextBlock Grid.Row="0" Grid.Column="0"
+                   Text="Click: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <Button x:Name="ClickWavButton"
+                Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="4"
+                HorizontalAlignment="Stretch"
+                Click="OnSelectClickWav" />
+
+        <!-- row 1: Tempo / BPM = / 红色毫秒数 / msec/beat -->
+        <TextBlock Grid.Row="1" Grid.Column="0"
+                   Text="Tempo: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="TempoBox"
+                 Grid.Row="1" Grid.Column="1"
+                 Width="130"
+                 HorizontalAlignment="Left" />
+        <TextBlock Grid.Row="1" Grid.Column="2"
+                   Text="BPM = "
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Center" />
+        <TextBlock x:Name="TempoMSecText"
+                   Grid.Row="1" Grid.Column="3"
+                   Foreground="Red"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBlock Grid.Row="1" Grid.Column="4"
+                   Text="msec/beat"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Center" />
+
+        <!-- row 2: Preceding Click Counts: -->
+        <TextBlock Grid.Row="2" Grid.Column="0"
+                   Text="Preceding Click Counts: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <TextBox x:Name="PreCountBox"
+                 Grid.Row="2" Grid.Column="1"
+                 Width="130"
+                 HorizontalAlignment="Left" />
+        <TextBlock Grid.Row="2" Grid.Column="2"
+                   Text="times"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Center" />
+
+        <!-- row 3: Volume Balance between Voice and Click: -->
+        <TextBlock Grid.Row="3" Grid.Column="0"
+                   Text="Volume Balance between Voice and Click: "
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Center" />
+        <StackPanel Grid.Row="3" Grid.Column="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center">
+            <Slider x:Name="MixSlider"
+                    Width="100"
+                    Minimum="0"
+                    Maximum="1"
+                    TickFrequency="0.1"
+                    IsSnapToTickEnabled="True" />
+            <TextBlock x:Name="MixValueText"
+                       Width="34"
+                       VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- row 4: .uts.ctrl，sticky es -->
+        <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="5"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="OK" Click="OnOk" />
+            <Button Content="Cancel" Click="OnCancel" />
+            <Button Content="Apply" Click="OnApply" />
+        </StackPanel>
+    </Grid>
+</Window>

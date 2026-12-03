@@ -1,0 +1,141 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SetParam.App.Ui"
+        x:Class="SetParam.App.Views.PlayRangeWindow"
+        Title="Region Play Settings"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#F0F0F0"
+        FontFamily="Tahoma"
+        FontSize="12">
+    <!--
+        proc-setParam.tcl:4574-4612 / docs/ui-spec/04-search-io.md <Region Play Settings (setPlayRange)>.
+        5 个 labelframe（-text "Ctrl+F$i" 硬编码、-relief groove、-padx 5 -pady 5），
+        外层 grid：lf1(0,0) lf2(0,1) lf3(0,2) / lf4(1,0) lf5(1,1)，(1,2) 留空。
+        内层 grid：ls(0,0) le(1,0) ss(0,1) se(1,1)；无按钮、无 OK/Cancel。
+    -->
+    <Grid HorizontalAlignment="Left"
+          RowDefinitions="Auto,Auto"
+          ColumnDefinitions="Auto,Auto,Auto">
+        <!-- .playRangeWindow.lf1 : Ctrl+F1 -->
+        <ui:TkGroupBox Grid.Row="0" Grid.Column="0" Header="Ctrl+F1" Padding="5" VerticalAlignment="Center">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Play Start Position" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Play End Position" VerticalAlignment="Center" />
+                <ComboBox x:Name="Start1Combo" Grid.Row="0" Grid.Column="1">
+                    <ComboBoxItem Content="Head of File" />
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                </ComboBox>
+                <ComboBox x:Name="End1Combo" Grid.Row="1" Grid.Column="1">
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                    <ComboBoxItem Content="Tail of File" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- .playRangeWindow.lf2 : Ctrl+F2 -->
+        <ui:TkGroupBox Grid.Row="0" Grid.Column="1" Header="Ctrl+F2" Padding="5" VerticalAlignment="Center">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Play Start Position" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Play End Position" VerticalAlignment="Center" />
+                <ComboBox x:Name="Start2Combo" Grid.Row="0" Grid.Column="1">
+                    <ComboBoxItem Content="Head of File" />
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                </ComboBox>
+                <ComboBox x:Name="End2Combo" Grid.Row="1" Grid.Column="1">
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                    <ComboBoxItem Content="Tail of File" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- .playRangeWindow.lf3 : Ctrl+F3 -->
+        <ui:TkGroupBox Grid.Row="0" Grid.Column="2" Header="Ctrl+F3" Padding="5" VerticalAlignment="Center">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Play Start Position" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Play End Position" VerticalAlignment="Center" />
+                <ComboBox x:Name="Start3Combo" Grid.Row="0" Grid.Column="1">
+                    <ComboBoxItem Content="Head of File" />
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                </ComboBox>
+                <ComboBox x:Name="End3Combo" Grid.Row="1" Grid.Column="1">
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                    <ComboBoxItem Content="Tail of File" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- .playRangeWindow.lf4 : Ctrl+F4 -->
+        <ui:TkGroupBox Grid.Row="1" Grid.Column="0" Header="Ctrl+F4" Padding="5" VerticalAlignment="Center">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Play Start Position" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Play End Position" VerticalAlignment="Center" />
+                <ComboBox x:Name="Start4Combo" Grid.Row="0" Grid.Column="1">
+                    <ComboBoxItem Content="Head of File" />
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                </ComboBox>
+                <ComboBox x:Name="End4Combo" Grid.Row="1" Grid.Column="1">
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                    <ComboBoxItem Content="Tail of File" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+
+        <!-- .playRangeWindow.lf5 : Ctrl+F5 -->
+        <ui:TkGroupBox Grid.Row="1" Grid.Column="1" Header="Ctrl+F5" Padding="5" VerticalAlignment="Center">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Play Start Position" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Play End Position" VerticalAlignment="Center" />
+                <ComboBox x:Name="Start5Combo" Grid.Row="0" Grid.Column="1">
+                    <ComboBoxItem Content="Head of File" />
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                </ComboBox>
+                <ComboBox x:Name="End5Combo" Grid.Row="1" Grid.Column="1">
+                    <ComboBoxItem Content="Left Blank" />
+                    <ComboBoxItem Content="Overlap" />
+                    <ComboBoxItem Content="Pre-utterance" />
+                    <ComboBoxItem Content="Consonant" />
+                    <ComboBoxItem Content="Right Blank" />
+                    <ComboBoxItem Content="Tail of File" />
+                </ComboBox>
+            </Grid>
+        </ui:TkGroupBox>
+    </Grid>
+</Window>
