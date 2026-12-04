@@ -403,3 +403,25 @@ dotnet test  SetParam.Core.Tests -c Release  -> 175 passed / 0 failed（原 134 
 1. `SetParam.App.csproj` 增加 `Version/AssemblyVersion/FileVersion/InformationalVersion = 1.1.5`。
 2. `Help → Version` 现在显示 **构建版本 + 构建时间**（`C# / Avalonia build 1.1.5` / `built: 2026-12-04 20:01`），可据此确认跑的是哪份 exe。截图 `docs/screenshots/version-1.1.5.png`。
 3. 仓库根目录新增 `run.cmd`：双击即启动 `src\SetParam.App\bin\Release\net10.0\setParam.exe`，不存在时先自动 `dotnet build -c Release`。
+
+---
+
+## 10. v1.1.6：右边界"绝对位置"语义（用户最终确认）
+
+v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边界跟着 S 走、数值不变 —— 用户实测后指出这是错的：
+**E 在 wav 里应该始终是绝对位置；记法只决定写回 oto 时用正数还是负数。**
+
+改动：
+- `ParamConstraints.MoveWholeS` / `MoveP`：取消"负记法下 E 跟着 S 平移"的特判；E 与正记法一样保持绝对位置，`blankBroom` 决定"S 越过 E 时推 E"还是"被 E 挡住"；只有整块被夹在文件头/尾时 E 才跟着挪。
+- 类注释同步更新："记法只影响写回符号，不影响约束"。
+- 写回符号仍由该条目当前值决定（`EffectivePositiveE`，拖动开始时锁定），不再受 Options 里的全局设置强制。
+- 相关单测按新语义重写（`MoveS_NegativeNotation_*`、`MoveP_WithMovePMovesOthers_NegativeNotation_*`）。
+
+实机复测（`test.wav=a,400,850,-150,650,90`，拖 S 400→502ms）：
+
+| | 左空白 | 右空白 | R 线 |
+| --- | --- | --- | --- |
+| 拖前 | 400 | -150 | 0.550s |
+| 拖后 | **502** | **-48**（数值随 S 变小） | **0.550s（不动）** |
+
+截图 `docs/screenshots/fix-e-notation-v116.png`。

@@ -1,4 +1,4 @@
-namespace SetParam.Core.Oto;
+﻿namespace SetParam.Core.Oto;
 
 /// <summary>可拖动的参数种类。</summary>
 public enum ParamKind
@@ -60,9 +60,9 @@ public sealed class ParamConstraintOptions
 /// 已实现：S / E / O / P / C 的常规挤压（blankBroom 推或挡）、setS=0 的整体平移、
 /// setP=0 的 P 拖动保持相对关系，以及 LinkAll 联动平移。
 /// <para>
-/// 负记法（<see cref="ParamValues.EIsRelativeToS"/>，oto 里 E&lt;0）按“相对 S 的右空白”处理：
-/// 拖 S / 拖 P（setP=0）时 E 跟着 S 平移，相对长度不变；E 不参与对 S 的推挤或阻挡。
-/// 正记法（E = 距文件末尾）保持旧行为：右边界不动，blankBroom 决定推 E 还是被 E 挡住。
+/// 记法（<see cref="ParamValues.EIsRelativeToS"/>）只影响“写回 oto 时用正数还是负数”，
+/// 不影响约束：右边界 E 在 wav 里始终是绝对位置，拖 S / 拖 P 时它保持不动，
+/// 只有 blankBroom 决定“S 越过 E 时推 E”还是“被 E 挡住”。写回时用哪个符号由该条目当前的值决定。
 /// 所有分支最终都保证 <c>E &gt;= S</c>，不会产生会被读回成正记法的中间结果。
 /// </para>
 /// </summary>
@@ -205,9 +205,9 @@ public static class ParamConstraints
             if (target > p) p = target;
             if (target > c) c = target;
 
-            // 正记法（E = 距文件末尾）的右边界是绝对位置，S 越过它时把它推到 S。
-            // 负记法（E = 相对 S 的右空白）不参与推挤：右边界跟着 S 平移，见下面。
-            if (!v.EIsRelativeToS && target > e) e = target;
+            // 右边界（E）在 wav 里是绝对位置，两种记法都一样：S 越过它时把它推到 S。
+            // 负记法（E = 相对 S 的右空白）写回时数值会随之变小，而不是保持原值。
+            if (target > e) e = target;
         }
         else
         {
@@ -218,20 +218,8 @@ public static class ParamConstraints
             limit = Math.Min(limit, c);
 
             // 负记法的右边界永远在 S 右侧（相对长度），不该反过来挡住 S。
-            if (!v.EIsRelativeToS) limit = Math.Min(limit, e);
+            limit = Math.Min(limit, e);
             target = Math.Clamp(limit, 0, length);
-        }
-
-        if (v.EIsRelativeToS)
-        {
-            // 负记法：右空白是“相对 S 的长度”，拖 S 时必须让右边界跟着 S 平移，
-            // 保持写回数值不变（-150 拖完仍然是 -150），而不是把绝对右边界钉在原地。
-            e = Math.Clamp(v.E + (target - oldS), 0, length);
-            if (e < target)
-            {
-                // 防御损坏数据（E 本来就在 S 左边）：至少保证 eAbs >= S。
-                e = target;
-            }
         }
 
         return v with { S = target, O = o, P = p, C = c, E = e };
@@ -289,27 +277,6 @@ public static class ParamConstraints
         if (options.MovePMovesOthers)
         {
             var diff = newP - v.P;
-            if (v.EIsRelativeToS)
-            {
-                // 负记法：P 拖动会让 S 平移，右边界必须跟着 S 一起平移，保持相对长度。
-                var oFloorR = options.AllowNegativeO ? -length : 0d;
-                diff = Math.Clamp(diff, -v.S, length - v.S);
-                var sR = Math.Clamp(v.S + diff, 0, length);
-                var eR = Math.Clamp(v.E + diff, 0, length);
-                if (eR < sR)
-                {
-                    eR = sR;
-                }
-
-                return new ParamValues(
-                    sR,
-                    Math.Clamp(v.O + diff, oFloorR, length),
-                    Math.Clamp(v.P + diff, 0, length),
-                    Math.Clamp(v.C + diff, 0, length),
-                    eR,
-                    true);
-            }
-
             // 旧版 setP=0（source_proc-setParam.tcl:8442）：P 与 S/O/C 的相对位置保持不变，
             // 即 S/O/P/C 一起平移，E（绝对右边界）通常不动，仅当 S/E 越界时整块一起被夹住。
             var eMoves = false;
