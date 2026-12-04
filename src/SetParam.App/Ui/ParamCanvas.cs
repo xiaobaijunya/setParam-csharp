@@ -154,6 +154,9 @@ public sealed class ParamCanvas : Control
     /// <summary>旧版 v(clickPlayRangeMode)：点击空白处播放左右最近参数之间。</summary>
     public bool ClickPlayRangeMode { get; set; } = true;
 
+    /// <summary>旧版 v(timingAdjMode)：点击波形空白处把 P 移到点击位置。</summary>
+    public bool TimingAdjustMode { get; set; }
+
     public event Action<double, double>? ClickPlayRangeRequested;
 
     public int TotalHeight => WaveHeight + SpectrumHeight + PowerHeight + F0Height + TimeHeight;
@@ -985,9 +988,28 @@ public sealed class ParamCanvas : Control
         var hit = HitTestParam(point.Position.X);
         if (hit is null)
         {
+            var seconds = _scrollSeconds + ((point.Position.X - YAxisWidth - 1) / PixelsPerSecond);
+            if (TimingAdjustMode)
+            {
+                EditStarted?.Invoke();
+                var values = ReadValues();
+                var result = ParamConstraints.Apply(values, ParamKind.P, seconds, new ParamConstraintOptions
+                {
+                    SoundLength = _wav.DurationSeconds,
+                    PushOthers = BlankBroom,
+                    MoveSMovesOthers = false,
+                    AllowNegativeO = AllowNegativeO,
+                    IntegerMilliseconds = IntegerMilliseconds,
+                });
+                WriteValues(result, SetE);
+                EntryValuesChanged?.Invoke();
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
             if (ClickPlayRangeMode)
             {
-                var seconds = _scrollSeconds + ((point.Position.X - YAxisWidth - 1) / PixelsPerSecond);
                 var values = ReadValues();
                 var left = 0d;
                 var right = _wav.DurationSeconds;

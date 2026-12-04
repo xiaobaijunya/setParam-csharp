@@ -65,6 +65,13 @@ public partial class MainWindow : Window
     private int _genUseAliasMax;
     private string _genRen2Opt = "-s1 200 -s2 10 -l 2048 -p 128 -m 30 -t 1.0 -d tools";
     private string _genRen2Pattern = "\u3042 \u3044 \u3046 \u3048 \u304a \u3093";
+    private string _estPreEmphasis = "0.97";
+    private string _estWindowLength = "0.01";
+    private string _estWindowType = "Hanning";
+    private string _estHpfPattern = string.Empty;
+    private string _estLpfPattern = string.Empty;
+    private string _estVLow = "40";
+    private string _estOvlRatio = "0.4";
     private readonly string?[] _playRangeStart = [null, null, null, null, null];
     private readonly string?[] _playRangeEnd = [null, null, null, null, null];
     private double _alpha = 1;
@@ -289,7 +296,15 @@ public partial class MainWindow : Window
         mouse.Items.Add(CheckItem("Unconstrained editing of right and left blank", Canvas.BlankBroom,
             value => Canvas.BlankBroom = value));
         mouse.Items.Add(CheckItem("F9 crops the region between the right and left blanks.", false, _ => { }));
-        mouse.Items.Add(CheckItem("Utterance Timing Adjustment Mode", false, _ => { }));
+        mouse.Items.Add(CheckItem("Utterance Timing Adjustment Mode", Canvas.TimingAdjustMode, value =>
+        {
+            Canvas.TimingAdjustMode = value;
+            if (value)
+            {
+                // 旧版进入该模式时自动关闭“点击部分播放”，避免同一次点击触发播放。
+                Canvas.ClickPlayRangeMode = false;
+            }
+        }));
         mouse.Items.Add(CheckItem("Partial play by click", Canvas.ClickPlayRangeMode,
             value => Canvas.ClickPlayRangeMode = value));
         options.Items.Add(mouse);
@@ -1043,10 +1058,29 @@ public partial class MainWindow : Window
         }
 
         var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
+        if (string.IsNullOrEmpty(dir))
         {
-            LoadVoicebank(dir);
+            return;
         }
+
+        // 先扫描目录以保留多音阶菜单，但当前 set 必须是被选中的那个 oto.ini。
+        var scan = VoicebankLayout.LoadAll(dir);
+        _loadedSets = scan.Sets;
+        var selected = scan.Sets.FirstOrDefault(set =>
+            string.Equals(Path.GetFullPath(set.File.SourcePath ?? string.Empty), Path.GetFullPath(path!),
+                StringComparison.OrdinalIgnoreCase))
+            ?? scan.Sets.FirstOrDefault();
+        if (selected is null)
+        {
+            SetStatus(T("no oto.ini: {0}", dir));
+            return;
+        }
+
+        ShowSet(selected, null);
+        SaveDirButton.Content = dir;
+        RememberRecent(dir);
+        RebuildScaleMenu();
+        SetStatus(T("loaded {0} scale(s): {1}", scan.Sets.Count, dir));
     }
 
     private void OpenSaveFolder()
@@ -1844,11 +1878,52 @@ public partial class MainWindow : Window
             return;
         }
 
-        var dialog = new EstimateParamWindow(1);
+        var dialog = new EstimateParamWindow(1)
+        {
+            PreEmphasis = _estPreEmphasis,
+            WindowLength = _estWindowLength,
+            WindowType = _estWindowType,
+            VLow = _estVLow,
+            OvlRatio = _estOvlRatio,
+        };
+        if (!string.IsNullOrEmpty(_estHpfPattern))
+        {
+            dialog.HpfPattern = _estHpfPattern;
+        }
+
+        if (!string.IsNullOrEmpty(_estLpfPattern))
+        {
+            dialog.LpfPattern = _estLpfPattern;
+        }
+
+        dialog.EditOvlPatternRequested += async (_, _) =>
+        {
+            var ovl = Path.Combine(AppContext.BaseDirectory, "estimate-ovlPattern.txt");
+            if (File.Exists(ovl))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = ovl,
+                    UseShellExecute = true,
+                });
+            }
+            else
+            {
+                await TkMessageBox.ShowAsync(this, T("estimate-ovlPattern.txt was not found."), T("Warning"));
+            }
+        };
         if (!await dialog.ShowDialog<bool>(this) || dialog.Action == EstimateParamAction.None)
         {
             return;
         }
+
+        _estPreEmphasis = dialog.PreEmphasis;
+        _estWindowLength = dialog.WindowLength;
+        _estWindowType = dialog.WindowType;
+        _estHpfPattern = dialog.HpfPattern;
+        _estLpfPattern = dialog.LpfPattern;
+        _estVLow = dialog.VLow;
+        _estOvlRatio = dialog.OvlRatio;
 
         var targets = dialog.Action == EstimateParamAction.ApplySelected
             ? ParamTable.GetSelectedCells()
@@ -1872,7 +1947,11 @@ public partial class MainWindow : Window
             UttKeepDb = ParseDouble(dialog.UttKeep, 5),
             UttLengthSeconds = ParseDouble(dialog.UttLengthSec, 0.05),
             SilenceLengthSeconds = ParseDouble(dialog.SilLengthSec, 0),
-            WindowSeconds = 0.02,
+            WindowSeconds = ParseDouble(dialog.WindowLength, 0.02),
+            PreEmphasis = ParseDouble(dialog.PreEmphasis, 0.97),
+            Window = dialog.WindowType,
+            VLowDb = ParseDouble(dialog.VLow, 40),
+            OvlRatio = ParseDouble(dialog.OvlRatio, 0.4),
         };
 
         PushUndo();
@@ -2818,20 +2897,42 @@ public partial class MainWindow : Window
             return;
         }
 
-        var start = mode switch
+        // 旧版 v(setPlayRange,n,start/end) 的 0..6 编码：
+        // 0=文件头, 1=S, 2=O, 3=P, 4=C, 5=E, 6=文件末尾。
+        static double Point(string? code, (double S, double O, double P, double C, double E) times, double duration) => code switch
         {
-            1 => 0d,
-            _ => times.S,
+            "0" => 0d,
+            "1" => times.S,
+            "2" => times.O,
+            "3" => times.P,
+            "4" => times.C,
+            "5" => times.E,
+            "6" => duration,
+            _ => double.NaN,
         };
-        var end = mode switch
+
+        var duration = wav.DurationSeconds;
+        var startCode = _playRangeStart[mode - 1];
+        var endCode = _playRangeEnd[mode - 1];
+        var start = Point(startCode, times, duration);
+        var end = Point(endCode, times, duration);
+        if (double.IsNaN(start))
         {
-            1 => times.S,
-            2 => times.O,
-            3 => times.P,
-            5 => times.E,
-            4 => times.C,
-            _ => times.E,
-        };
+            start = mode == 1 ? 0d : times.S;
+        }
+
+        if (double.IsNaN(end))
+        {
+            end = mode switch
+            {
+                1 => times.S,
+                2 => times.O,
+                3 => times.P,
+                4 => times.C,
+                5 => times.E,
+                _ => times.E,
+            };
+        }
 
         var startFrame = Math.Clamp((int)Math.Round(start * wav.SampleRate), 0, Math.Max(wav.FrameCount - 1, 0));
         var endFrame = Math.Clamp((int)Math.Round(end * wav.SampleRate), startFrame + 1, wav.FrameCount);
@@ -3031,6 +3132,21 @@ public partial class MainWindow : Window
 
         ParamTable.SelectedRow = Math.Clamp(ParamTable.SelectedRow + delta, 0, _currentSet.File.Entries.Count - 1);
         ParamTable.EnsureRowVisible(ParamTable.SelectedRow);
+
+        // 旧版 v(autoFocus)：换行时把焦点移到指定参数列（S/O/P/C/E/none）。
+        var column = _autoFocus.ToLowerInvariant() switch
+        {
+            "s" => 1,
+            "o" => 2,
+            "p" => 3,
+            "c" => 4,
+            "e" => 5,
+            _ => -1,
+        };
+        if (column > 0)
+        {
+            ParamTable.SelectedColumn = column;
+        }
     }
 }
 

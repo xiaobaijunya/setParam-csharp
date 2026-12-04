@@ -422,6 +422,7 @@ internal static class Translations
             ["Adjust R/L blank after trimming so that parameter positions do not move.\n(They move if cutoff length is longer than blank.)"] = new("カット後に左右ブランクを調整し、パラメータ位置が動かないようにします。\n(カット長がブランクより長い場合は動きます。)", "裁剪后调整左右空白，使参数位置保持不变。\n（若裁剪长度超过空白，则会移动。）"),
             ["msec"] = new("ミリ秒", "毫秒"),
             ["Pre-utterance"] = new("先行発声", "先行发声"),
+            ["estimate-ovlPattern.txt was not found."] = new("estimate-ovlPattern.txt が見つかりません。", "未找到 estimate-ovlPattern.txt。"),
         };
         return entries;
     }
