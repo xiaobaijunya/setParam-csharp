@@ -299,3 +299,32 @@ dotnet test  SetParam.Core.Tests -c Release  -> 175 passed / 0 failed（原 134 
 
 - `dotnet build` 0 warning / 0 error；`dotnet test` **178** passed。
 - tag `v1.1.2` 触发的 Actions 与 Release 资产验证记录见提交说明与下方结论。
+
+---
+
+## 7. 用户反馈修复（v1.1.3）
+
+### BUG-41 [P1] 拖动/点击后"右空白"从负数变正数
+- 现象：打开一份**负记法**的 oto（例如 `test.wav=a,400,850,-150,650,90`，右空白 -150），
+  拖动任意参数线、或在发声时序模式下点击波形后，右空白变成 `950`，画布上的 R 线跳到文件末尾一侧。
+- 复现（实机）：载入负记法声库 → Options 开"发声时序校正模式" → 点波形 → 表格 `右空白: -150 → 950`（截图 `fix-e-notation-before.png`）。
+- 根因：`ParamCanvas.WriteValues(values, SetE)` 用的是**菜单全局开关** `Canvas.SetE`，
+  而它默认 `true` 且从不同步文件实际记法；`ReadValues` 却是按条目真实符号解析的。
+  于是"读"用负记法、"写"用正记法，一次编辑就把值翻转。
+- 修复：
+  - 新增 `SetParam.Core.Oto.RightBlankNotation`（可单测）：条目有非零 E 时跟随其符号，否则回退到全局开关；
+    整份 oto 全负/全正时给出一致记法，混合则不猜。
+  - `ParamCanvas` 新增 `EffectivePositiveE`，两处写回改用它（拖动、时序模式点击）。
+  - `MainWindow.SetEValue()`（F9 裁切后写 E）改用同一规则。
+  - 载入音库后 `SyncENotationFromEntries()` 把「右空白记法」菜单勾选同步成文件实际记法。
+  - 顺带修：整数毫秒模式下按毫秒取整，`重叠`不再从 `90` 掉成 `89.999`。
+- 复测（实机）：同一操作后 `右空白` 保持 `-150`、`重叠` 保持 `90`，R 线不动（截图 `fix-e-notation-after.png`）。
+- 测试：新增 `RightBlankNotationTests`（6 个用例），总数 178 → **186**。
+
+### BUG-42 [P2] Show 菜单里找不到"频谱 / 音高 / 能量"
+- 实测：三项**一直存在**且可用（`显示波形 / 显示频谱 / 显示功率 / 显示 F0`，默认只有波形开，
+  与旧版 `globalVar.tcl` 的 `showSpec=0 / showpow=0 / showf0=0` 一致）。
+- 问题在**命名**：中文只写"功率 / F0"，用"能量 / 音高"去找会以为没有。
+- 修复：中文改为 `显示能量（功率）`、`显示音高（F0）`；日文改为 `エネルギー（パワー）を表示`、`音高（F0）を表示`。
+  英文保持旧版原文 `Show Power` / `Show F0`。
+- 证据：`docs/screenshots/fix-e-show-menu.png`（改后菜单），以及 `fix-e-show-spectrum.png`（勾选"显示频谱"后频谱面板出现）。
