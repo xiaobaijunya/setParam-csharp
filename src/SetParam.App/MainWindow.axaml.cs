@@ -3781,7 +3781,36 @@ public partial class MainWindow : Window
 
     private async void ShowVersion()
     {
-        await TkMessageBox.ShowAsync(this, "setParam version 4.0-b170506", "Version", "OK");
+        // 显示 "后端版本 + 本构建版本 + 构建时间"，避免分不清跑的是哪一份 exe。
+        var asm = typeof(MainWindow).Assembly;
+        var version = asm.GetName().Version?.ToString(3) ?? "?";
+        var info = System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)
+            ?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info) && info != version)
+        {
+            version = $"{version} ({info})";
+        }
+
+        var built = string.Empty;
+        try
+        {
+            // 单文件发布时 Assembly.Location 为空，用进程路径；两者都拿不到就不显示时间。
+            var location = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(location) && File.Exists(location))
+            {
+                built = File.GetLastWriteTime(location).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            built = string.Empty;
+        }
+
+        var text = $"setParam version 4.0-b170506\n" +
+                   $"C# / Avalonia build {version}" +
+                   (built.Length == 0 ? string.Empty : $"\nbuilt: {built}");
+        await TkMessageBox.ShowAsync(this, text, "Version", "OK");
     }
 
     private async void ShowLibAnUnavailable()

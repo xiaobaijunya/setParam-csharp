@@ -384,3 +384,22 @@ dotnet test  SetParam.Core.Tests -c Release  -> 175 passed / 0 failed（原 134 
 - 旧 `.tcl` 初始化文件导入、窗口几何持久化、播放游标。
 - F0/功率导出文件、独立参数一览窗口。
 - 单元测试：186 → **271**。
+
+---
+
+## 9. v1.1.5：版本可见性（排查"改了没生效"）
+
+用户反馈"功能好像没变化"。排查发现机器上同时存在两份构建：
+
+| 路径 | 构建时间 | 内容 |
+| --- | --- | --- |
+| `G:\Coding\setParam-csharp-release\...\setParam.exe` | 13:16 | v1.1.2 时代，**不含**第 8 节任何修复 |
+| `G:\Coding\newsetparam\...\setParam.exe` | 19:46 / 20:01 | 含全部修复 |
+
+旧副本已删除（其目录被资源管理器占用，仅剩空壳目录，已无任何文件）。
+
+为避免再次混淆：
+
+1. `SetParam.App.csproj` 增加 `Version/AssemblyVersion/FileVersion/InformationalVersion = 1.1.5`。
+2. `Help → Version` 现在显示 **构建版本 + 构建时间**（`C# / Avalonia build 1.1.5` / `built: 2026-12-04 20:01`），可据此确认跑的是哪份 exe。截图 `docs/screenshots/version-1.1.5.png`。
+3. 仓库根目录新增 `run.cmd`：双击即启动 `src\SetParam.App\bin\Release\net10.0\setParam.exe`，不存在时先自动 `dotnet build -c Release`。
