@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -27,9 +28,11 @@ public partial class MainWindow : Window
     private VoicebankOtoSet? _currentSet;
     private OtoEntry? _currentEntry;
     private SetParamSettings? _settings;
-    private readonly List<List<OtoEntry>> _undo = [];
-    private readonly List<List<OtoEntry>> _redo = [];
+    private readonly List<UndoSnapshot> _undo = [];
+    private readonly List<UndoSnapshot> _redo = [];
     private bool _dirty;
+    private bool _forceClose;
+    private bool _closePromptRunning;
     private bool _suppressSelection;
     private string _autoFocus = "P";
     private bool _cutBlankEnabled;
@@ -79,6 +82,10 @@ public partial class MainWindow : Window
     private MenuItem? _scaleMenu;
     private MenuItem? _ePositiveItem;
     private MenuItem? _eNegativeItem;
+    private MenuItem? _setSRelativeItem;
+    private MenuItem? _setSAbsoluteItem;
+    private MenuItem? _setPRelativeItem;
+    private MenuItem? _setPAbsoluteItem;
     private MenuItem? _recentFoldersMenu;
     private MenuItem? _recentParentsMenu;
     private MenuItem? _undoItem;
@@ -215,7 +222,7 @@ public partial class MainWindow : Window
         file.Items.Add(_recentParentsMenu);
         file.Items.Add(new Separator());
         file.Items.Add(CommandItem("Load Voice Configurations (Ctrl+o)", async () => await OpenOtoFile()));
-        file.Items.Add(CommandItem("Save Voice Configurations (Ctrl+s)", SaveCurrentSet));
+        file.Items.Add(CommandItem("Save Voice Configurations (Ctrl+s)", () => SaveCurrentSet()));
         file.Items.Add(CommandItem("Save Voice Configurations as ... (Ctrl+Shift+s)", SaveCurrentSetAs));
         file.Items.Add(CommandItem("Pick up Minimum Voices for a ust File", OpenReadUst));
         file.Items.Add(CommandItem("Merge Another oto.ini", MergeOto));
@@ -246,7 +253,14 @@ public partial class MainWindow : Window
         var show = new MenuItem { Header = "Show" };
         var zoom = new MenuItem { Header = "Time Zoom" };
         zoom.Items.Add(CommandItem("x1 (Always Show Whole Waveform)", () => Canvas.ZoomTo(0)));
-        zoom.Items.Add(CommandItem("x1 (Show Whole Waveform)", () => Canvas.ZoomTo(0)));
+        zoom.Items.Add(CommandItem("x1 (Show Whole Waveform)", () =>
+        {
+            if (Canvas.Wav is { } wav)
+            {
+                var width = Math.Max(Canvas.Bounds.Width - ParamCanvas.YAxisWidth - 1, 1);
+                Canvas.ZoomTo(width / Math.Max(wav.DurationSeconds, 1e-6));
+            }
+        }));
         zoom.Items.Add(CommandItem("x10", () => ZoomFactor(10)));
         zoom.Items.Add(CommandItem("x50", () => ZoomFactor(50)));
         zoom.Items.Add(CommandItem("x100", () => ZoomFactor(100)));
@@ -258,13 +272,13 @@ public partial class MainWindow : Window
         {
             Canvas.TimeAxisBars = false;
             Canvas.InvalidateVisual();
-        }, null));
+        }, axis));
         axis.Items.Add(RadioItem("Musical Bar", false, () =>
         {
             Canvas.TimeAxisBars = true;
             Canvas.InvalidateVisual();
             OpenBpm();
-        }, null));
+        }, axis));
         show.Items.Add(axis);
         show.Items.Add(new Separator());
         show.Items.Add(_showWaveItem);
@@ -272,7 +286,7 @@ public partial class MainWindow : Window
         show.Items.Add(_showPowerItem);
         show.Items.Add(_showF0Item);
         show.Items.Add(new Separator());
-        var topmost = CheckItem("Always On Top", false, value => Topmost = value);
+        var topmost = CheckItem("Always On Top", Topmost, value => Topmost = value);
         show.Items.Add(topmost);
         show.Items.Add(CommandItem("Set Transparency Rate", OpenAlpha));
         menu.Items.Add(show);
@@ -281,16 +295,20 @@ public partial class MainWindow : Window
         var options = new MenuItem { Header = "Options" };
         var mouse = new MenuItem { Header = "Mouse and Key Settings" };
         var setSMenu = new MenuItem { Header = "When left blank is modified, " };
-        setSMenu.Items.Add(RadioItem("other parameters are modified accordingly to keep relative positions. (Shift+l)", !Canvas.SetS,
-            () => { Canvas.SetS = false; ParamTable.KeepOtherParamsAbsolute = false; }, setSMenu));
-        setSMenu.Items.Add(RadioItem("other parameters keep their positions in the wav file. (Shift+l)", Canvas.SetS,
-            () => { Canvas.SetS = true; ParamTable.KeepOtherParamsAbsolute = true; }, setSMenu));
+        _setSRelativeItem = RadioItem("other parameters are modified accordingly to keep relative positions. (Shift+l)", !Canvas.SetS,
+            () => { Canvas.SetS = false; ParamTable.KeepOtherParamsAbsolute = false; }, setSMenu);
+        _setSAbsoluteItem = RadioItem("other parameters keep their positions in the wav file. (Shift+l)", Canvas.SetS,
+            () => { Canvas.SetS = true; ParamTable.KeepOtherParamsAbsolute = true; }, setSMenu);
+        setSMenu.Items.Add(_setSRelativeItem);
+        setSMenu.Items.Add(_setSAbsoluteItem);
         mouse.Items.Add(setSMenu);
         var setPMenu = new MenuItem { Header = "When preutterlance is modified, " };
-        setPMenu.Items.Add(RadioItem("other parameters are modified accordingly to keep relative positions. (Shift+p)", !Canvas.SetP,
-            () => { Canvas.SetP = false; }, setPMenu));
-        setPMenu.Items.Add(RadioItem("other parameters keep their positions in the wav file. (Shift+p)", Canvas.SetP,
-            () => { Canvas.SetP = true; }, setPMenu));
+        _setPRelativeItem = RadioItem("other parameters are modified accordingly to keep relative positions. (Shift+p)", !Canvas.SetP,
+            () => { Canvas.SetP = false; }, setPMenu);
+        _setPAbsoluteItem = RadioItem("other parameters keep their positions in the wav file. (Shift+p)", Canvas.SetP,
+            () => { Canvas.SetP = true; }, setPMenu);
+        setPMenu.Items.Add(_setPRelativeItem);
+        setPMenu.Items.Add(_setPAbsoluteItem);
         mouse.Items.Add(setPMenu);
         mouse.Items.Add(CheckItem("Overlap value can be negative.", Canvas.AllowNegativeO,
             value => Canvas.AllowNegativeO = value));
@@ -403,6 +421,32 @@ public partial class MainWindow : Window
         {
             _eNegativeItem.IsChecked = !Canvas.SetE;
         }
+    }
+
+    /// <summary>Shift+L / Shift+P 直接改 Canvas 标志后，同步菜单勾选并重绘。</summary>
+    private void SyncSetSPChecks()
+    {
+        if (_setSRelativeItem is not null)
+        {
+            _setSRelativeItem.IsChecked = !Canvas.SetS;
+        }
+
+        if (_setSAbsoluteItem is not null)
+        {
+            _setSAbsoluteItem.IsChecked = Canvas.SetS;
+        }
+
+        if (_setPRelativeItem is not null)
+        {
+            _setPRelativeItem.IsChecked = !Canvas.SetP;
+        }
+
+        if (_setPAbsoluteItem is not null)
+        {
+            _setPAbsoluteItem.IsChecked = Canvas.SetP;
+        }
+
+        Canvas.InvalidateVisual();
     }
 
     /// <summary>
@@ -550,7 +594,13 @@ public partial class MainWindow : Window
         for (var i = 0; i < folders.Count; i++)
         {
             var path = folders[i];
-            _recentFoldersMenu.Items.Add(CommandItem($"{i}: {path}", () => LoadVoicebank(path)));
+            _recentFoldersMenu.Items.Add(CommandItem($"{i}: {path}", async () =>
+            {
+                if (await ConfirmDiscardEdits())
+                {
+                    LoadVoicebank(path);
+                }
+            }));
         }
 
         if (folders.Count == 0)
@@ -563,7 +613,13 @@ public partial class MainWindow : Window
         for (var i = 0; i < parents.Count; i++)
         {
             var path = parents[i];
-            _recentParentsMenu.Items.Add(CommandItem($"{i}: {path}", () => LoadVoicebank(path)));
+            _recentParentsMenu.Items.Add(CommandItem($"{i}: {path}", async () =>
+            {
+                if (await ConfirmDiscardEdits())
+                {
+                    LoadVoicebank(path);
+                }
+            }));
         }
 
         if (parents.Count == 0)
@@ -652,7 +708,13 @@ public partial class MainWindow : Window
                 GroupName = "VoicebankScale",
                 IsChecked = ReferenceEquals(set, _currentSet),
             };
-            item.Click += (_, _) => ShowSet(set, null);
+            item.Click += async (_, _) =>
+            {
+                if (await ConfirmDiscardEdits())
+                {
+                    ShowSet(set, null);
+                }
+            };
             _scaleMenu.Items.Add(item);
         }
     }
@@ -903,7 +965,22 @@ public partial class MainWindow : Window
         }
 
         RecLabel.Text = _currentEntry.FileId + " ";
-        TypeLabel.Text = string.Empty;
+        var setName = _currentSet?.Name;
+        if (string.IsNullOrEmpty(setName))
+        {
+            setName = _currentSet?.File.SourcePath is { } sourcePath
+                ? Path.GetFileName(sourcePath)
+                : string.Empty;
+        }
+
+        // 旧版这一栏是“录音类型”（如 VCV / CV）；没有 recList 时用音阶名兜底，
+        // 但根音库的 set 名就是 oto.ini，重复显示没有意义，此时留空。
+        var otoFileName = _currentSet?.File.SourcePath is { } otoSource
+            ? Path.GetFileName(otoSource)
+            : null;
+        TypeLabel.Text = string.Equals(setName, otoFileName, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : setName ?? string.Empty;
         AliasLabel.Text = string.IsNullOrEmpty(_currentEntry.Alias) ? string.Empty : $"({_currentEntry.Alias})";
     }
 
@@ -963,6 +1040,14 @@ public partial class MainWindow : Window
 
     private void ShowSet(VoicebankOtoSet set, OtoEntry? preferred)
     {
+        // 撤销/重做快照只属于一个 oto.ini；换库/换音阶时必须清空，否则会把别的库的条目写进来。
+        if (!ReferenceEquals(_currentSet, set))
+        {
+            _undo.Clear();
+            _redo.Clear();
+            UpdateUndoMenu();
+        }
+
         _currentSet = set;
         _suppressSelection = true;
         ParamTable.Entries = set.File.Entries;
@@ -986,10 +1071,10 @@ public partial class MainWindow : Window
         }
 
         RebuildScaleMenu();
-        Title = $"setParam 4.0-b170506 - {set.File.SourcePath}";
+        SetDirty(_dirty);
     }
 
-    private void HandleOpenRequest(VLabelerOpenRequest request)
+    private async void HandleOpenRequest(VLabelerOpenRequest request)
     {
         try
         {
@@ -1012,6 +1097,11 @@ public partial class MainWindow : Window
 
             var entry = set.File.Entries.FirstOrDefault(e => e.Alias == request.EntryName)
                         ?? set.File.Entries.FirstOrDefault();
+            if (!await ConfirmDiscardEdits())
+            {
+                return;
+            }
+
             ShowSet(set, entry);
             RebuildScaleMenu();
         }
@@ -1023,6 +1113,11 @@ public partial class MainWindow : Window
 
     private async Task ChooseFolder()
     {
+        if (!await ConfirmDiscardEdits())
+        {
+            return;
+        }
+
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = T("Set Recording Folder"),
@@ -1042,6 +1137,11 @@ public partial class MainWindow : Window
 
     private async Task OpenOtoFile()
     {
+        if (!await ConfirmDiscardEdits())
+        {
+            return;
+        }
+
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = T("Load Voice Configurations"),
@@ -1100,6 +1200,8 @@ public partial class MainWindow : Window
         });
     }
 
+    private sealed record UndoSnapshot(string SourcePath, List<OtoEntry> Entries);
+
     private void PushUndo()
     {
         if (_currentSet is null)
@@ -1107,7 +1209,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        _undo.Add(Snapshot());
+        PushUndoSnapshot(Snapshot());
+    }
+
+    private void PushUndoSnapshot(UndoSnapshot snapshot)
+    {
+        _undo.Add(snapshot);
         if (_undo.Count > 100)
         {
             _undo.RemoveAt(0);
@@ -1118,8 +1225,21 @@ public partial class MainWindow : Window
         SetDirty(true);
     }
 
-    private List<OtoEntry> Snapshot()
-        => _currentSet!.File.Entries.Select(Clone).ToList();
+    private UndoSnapshot Snapshot()
+        => new(_currentSet!.File.SourcePath ?? string.Empty,
+            _currentSet.File.Entries.Select(Clone).ToList());
+
+    private bool SnapshotMatchesCurrentSet(UndoSnapshot snapshot)
+    {
+        var current = _currentSet?.File.SourcePath ?? string.Empty;
+        if (string.Equals(snapshot.SourcePath, current, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        SetStatus(T("undo/redo ignored: the snapshot belongs to another voice configuration."));
+        return false;
+    }
 
     private static OtoEntry Clone(OtoEntry source)
         => new(source.FileName, source.Alias, source.S, source.C, source.E, source.P, source.O, source.Comment);
@@ -1131,8 +1251,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        _redo.Add(Snapshot());
         var snapshot = _undo[^1];
+        if (!SnapshotMatchesCurrentSet(snapshot))
+        {
+            _undo.Clear();
+            _redo.Clear();
+            UpdateUndoMenu();
+            return;
+        }
+
+        _redo.Add(Snapshot());
         _undo.RemoveAt(_undo.Count - 1);
         Restore(snapshot);
         UpdateUndoMenu();
@@ -1145,14 +1273,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        _undo.Add(Snapshot());
         var snapshot = _redo[^1];
+        if (!SnapshotMatchesCurrentSet(snapshot))
+        {
+            _undo.Clear();
+            _redo.Clear();
+            UpdateUndoMenu();
+            return;
+        }
+
+        _undo.Add(Snapshot());
         _redo.RemoveAt(_redo.Count - 1);
         Restore(snapshot);
         UpdateUndoMenu();
     }
 
-    private void Restore(List<OtoEntry> snapshot)
+    private void Restore(UndoSnapshot snapshot)
     {
         if (_currentSet is null)
         {
@@ -1161,7 +1297,7 @@ public partial class MainWindow : Window
 
         var index = ParamTable.SelectedRow;
         _currentSet.File.Entries.Clear();
-        foreach (var entry in snapshot)
+        foreach (var entry in snapshot.Entries)
         {
             _currentSet.File.Entries.Add(Clone(entry));
         }
@@ -1178,11 +1314,12 @@ public partial class MainWindow : Window
         SetDirty(true);
     }
 
-    private void SaveCurrentSet()
+    private bool SaveCurrentSet()
     {
         if (_currentSet?.File.SourcePath is not { } path)
         {
-            return;
+            SetStatus(T("save failed: no save destination"));
+            return false;
         }
 
         try
@@ -1191,10 +1328,12 @@ public partial class MainWindow : Window
             _currentSet.File.Save(path, writeComments: true);
             SetDirty(false);
             SetStatus(T("saved: {0}", path));
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SetStatus(T("save failed: {0}", ex.Message));
+            return false;
         }
     }
 
@@ -1223,12 +1362,34 @@ public partial class MainWindow : Window
             return;
         }
 
-        _currentSet.File.Save(path, writeComments: true);
+        try
+        {
+            _currentSet.File.Save(path, writeComments: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus(T("save failed: {0}", ex.Message));
+            return;
+        }
+
+        // 另存成功后当前 set 的 SourcePath 已被 OtoFile.Save 更新，标题/星号随之刷新。
+        SetDirty(false);
+        if (Path.GetDirectoryName(path) is { Length: > 0 } savedDir)
+        {
+            SaveDirButton.Content = savedDir;
+            RememberRecent(savedDir);
+        }
+
         SetStatus(T("saved: {0}", path));
     }
 
     private async void LoadInitialisationFile()
     {
+        if (!await ConfirmDiscardEdits())
+        {
+            return;
+        }
+
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = T("Load Specified Initialisation File"),
@@ -1294,6 +1455,10 @@ public partial class MainWindow : Window
         Canvas.PowerWindowSeconds = _settings.Power.WindowSeconds;
         Canvas.PowerPreEmphasis = _settings.Power.PreEmphasis;
         Canvas.PowerWindowType = _settings.Power.Window;
+        Canvas.ToneLineColor = ParseColor(_settings.Appearance.ToneLineColor, Color.FromRgb(0xFF, 0xFF, 0xF0));
+        Canvas.F0Method = _settings.F0.Method;
+        ParamTable.RowHeight = _settings.Appearance.TableRowHeight;
+        ParamTable.FontSize = _settings.Appearance.TableFontSize;
         Canvas.RefreshColors();
     }
 
@@ -1301,6 +1466,13 @@ public partial class MainWindow : Window
     {
         _settings ??= SettingsStore.Load();
         var dialog = new SettingsWindow(_settings);
+        // Apply 按钮：SettingsWindow 已自行持久化，这里只负责把新值套回画布并刷新界面。
+        dialog.SettingsApplied += (_, _) =>
+        {
+            _settings = dialog.Settings;
+            ApplySettings();
+            SetStatus(T("settings saved"));
+        };
         if (await dialog.ShowDialog<bool>(this))
         {
             _settings = dialog.Settings;
@@ -1341,7 +1513,7 @@ public partial class MainWindow : Window
             ? r
             : null;
 
-        PushUndo();
+        var snapshot = Snapshot();
         var changed = 0;
         foreach (var (row, column) in cells)
         {
@@ -1384,7 +1556,11 @@ public partial class MainWindow : Window
 
         ParamTable.Refresh();
         Canvas.RefreshEntry();
-        SetDirty(true);
+        if (changed > 0)
+        {
+            PushUndoSnapshot(snapshot);
+        }
+
         SetStatus(T("change cell applied: {0}", changed));
     }
 
@@ -1526,6 +1702,8 @@ public partial class MainWindow : Window
 
         var changed = 0;
         var errors = 0;
+        var failedNames = new List<string>();
+        string? reloadError = null;
         var lengths = new Dictionary<string, double?>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
@@ -1534,6 +1712,7 @@ public partial class MainWindow : Window
             if (length is null)
             {
                 errors++;
+                AddUnique(failedNames, entry.FileName);
                 continue;
             }
 
@@ -1547,6 +1726,9 @@ public partial class MainWindow : Window
             }
 
             var path = Path.Combine(_currentSet.Directory, entry.FileName);
+            var backup = path + ".bak";
+            var temp = path + ".setparam-tmp";
+            var backedUp = false;
             try
             {
                 var wav = WavDecoder.Read(path);
@@ -1557,8 +1739,10 @@ public partial class MainWindow : Window
                     continue;
                 }
 
+                // 覆盖前先备份；同名 .bak 直接覆盖，避免形成 .bak.bak 备份链。
+                File.Copy(path, backup, overwrite: true);
+                backedUp = true;
                 var trimmed = AudioTools.Trim(wav, start, end);
-                var temp = path + ".setparam-tmp";
                 WavWriter.Write(trimmed, temp);
                 File.Move(temp, path, true);
 
@@ -1571,13 +1755,43 @@ public partial class MainWindow : Window
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 errors++;
+                AddUnique(failedNames, entry.FileName);
                 SetStatus(T("trim failed: {0}: {1}", entry.FileName, ex.Message));
+
+                // 失败时从 .bak 回滚，避免留下写了一半的 wav。
+                try
+                {
+                    if (backedUp && File.Exists(backup))
+                    {
+                        File.Copy(backup, path, overwrite: true);
+                    }
+                }
+                catch (Exception restoreEx) when (restoreEx is IOException or UnauthorizedAccessException)
+                {
+                    SetStatus(T("restore failed: {0}: {1}", entry.FileName, restoreEx.Message));
+                }
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(temp))
+                    {
+                        File.Delete(temp);
+                    }
+                }
+                catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+                {
+                    SetStatus(T("temporary file cleanup failed: {0}", cleanupEx.Message));
+                }
             }
         }
 
         if (changed == 0)
         {
-            SetStatus(T("no wav files were cut."));
+            SetStatus(failedNames.Count == 0
+                ? T("no wav files were cut.")
+                : T("no wav files were cut. failed: {0}", string.Join(", ", failedNames)));
             return;
         }
 
@@ -1586,14 +1800,47 @@ public partial class MainWindow : Window
         _redo.Clear();
         UpdateUndoMenu();
         ParamTable.Refresh();
+
+        // 旧版 cutBlank 末尾会 readWavFile：必须重读波形，否则时间轴/波形仍是裁切前的时长。
         if (_currentEntry is not null)
         {
+            var currentPath = Path.Combine(_currentSet.Directory, _currentEntry.FileName);
+            if (File.Exists(currentPath))
+            {
+                try
+                {
+                    Canvas.LoadWav(currentPath);
+                    ParamTable.SoundLengthSeconds = Canvas.Wav?.DurationSeconds ?? 0;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    reloadError = T("waveform reload failed: {0}: {1}", _currentEntry.FileName, ex.Message);
+                }
+            }
+
             Canvas.SetEntry(_currentEntry);
             Canvas.RefreshEntry();
+            SyncTimeScroll();
         }
 
         SetDirty(true);
-        SetStatus(T("cut {0} wav file(s). {1} skipped.", changed, errors));
+        var summary = failedNames.Count == 0
+            ? T("cut {0} wav file(s). {1} skipped.", changed, errors)
+            : T("cut {0} wav file(s). {1} skipped. failed: {2}", changed, errors, string.Join(", ", failedNames));
+        if (reloadError is not null)
+        {
+            summary = $"{summary} {reloadError}";
+        }
+
+        SetStatus(summary);
+    }
+
+    private static void AddUnique(List<string> names, string name)
+    {
+        if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            names.Add(name);
+        }
     }
 
     private bool SetEValue() => Canvas.SetE;
@@ -1637,27 +1884,50 @@ public partial class MainWindow : Window
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var progress = ProgressWindow.Show(this, "Trimming wav files");
-        PushUndo();
+        var processed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var skipped = new List<string>();
+        var failed = new List<string>();
         for (var i = 0; i < files.Count; i++)
         {
             var name = files[i];
             var path = Path.Combine(dir, name);
             try
             {
-                await Task.Run(() =>
+                var problem = await Task.Run(() =>
                 {
                     var wav = WavDecoder.Read(path);
+                    // left/right 不能把整段 wav 吃光（旧版只检查了 >= 0）。
+                    if (left + right >= wav.DurationSeconds)
+                    {
+                        return $"too short ({wav.DurationSeconds.ToString("0.###", CultureInfo.InvariantCulture)}s)";
+                    }
+
                     var start = (int)Math.Round(left * wav.SampleRate);
                     var end = wav.FrameCount - (int)Math.Round(right * wav.SampleRate);
+                    if (end <= start)
+                    {
+                        return "cut length is not smaller than the wav";
+                    }
+
                     var trimmed = AudioTools.Trim(wav, start, end);
                     var temp = path + ".setparam-tmp";
                     WavWriter.Write(trimmed, temp);
                     File.Move(temp, path, true);
+                    return null;
                 });
+
+                if (problem is null)
+                {
+                    processed.Add(name);
+                }
+                else
+                {
+                    skipped.Add($"{name}: {problem}");
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                SetStatus(T("trim failed: {0}: {1}", name, ex.Message));
+                failed.Add($"{name}: {ex.Message}");
             }
 
             ProgressWindow.Update(100.0 * i / Math.Max(files.Count, 1), "Trimming wav files");
@@ -1665,11 +1935,11 @@ public partial class MainWindow : Window
 
         ProgressWindow.Hide();
 
-        if (dialog.AdjustSE)
+        if (processed.Count > 0 && dialog.AdjustSE)
         {
             foreach (var entry in _currentSet.File.Entries)
             {
-                if (!files.Contains(entry.FileName, StringComparer.OrdinalIgnoreCase))
+                if (!processed.Contains(entry.FileName))
                 {
                     continue;
                 }
@@ -1687,18 +1957,36 @@ public partial class MainWindow : Window
             Canvas.RefreshEntry();
         }
 
-        if (Canvas.WavPath is { } current && File.Exists(current))
+        if (processed.Count > 0 && Canvas.WavPath is { } current && File.Exists(current))
         {
             Canvas.LoadWav(current);
             Canvas.SetEntry(_currentEntry);
             Canvas.RefreshEntry();
+            ParamTable.SoundLengthSeconds = Canvas.Wav?.DurationSeconds ?? 0;
+            SyncTimeScroll();
         }
 
-        _undo.Clear();
-        _redo.Clear();
-        UpdateUndoMenu();
-        SetDirty(true);
-        await TkMessageBox.ShowAsync(this, "Finished.", "Trim wav Files", "OK");
+        if (processed.Count > 0)
+        {
+            // wav 已改写，旧撤销快照不能再用于恢复。
+            _undo.Clear();
+            _redo.Clear();
+            UpdateUndoMenu();
+            SetDirty(true);
+        }
+
+        var summary = new List<string> { T("trimmed {0} wav file(s).", processed.Count) };
+        if (skipped.Count > 0)
+        {
+            summary.Add(T("skipped (left + right >= wav length): {0}", string.Join(", ", skipped.Take(10))));
+        }
+
+        if (failed.Count > 0)
+        {
+            summary.Add(T("failed: {0}", string.Join(", ", failed.Take(10))));
+        }
+
+        await TkMessageBox.ShowAsync(this, string.Join('\n', summary), "Trim wav Files", "OK");
     }
 
     private async void OpenZeroCross()
@@ -1828,33 +2116,39 @@ public partial class MainWindow : Window
     private async void OpenAutoFocus()
     {
         var dialog = new AutoFocusWindow(_autoFocus);
-        await dialog.ShowDialog<bool>(this);
-        _autoFocus = dialog.AutoFocus;
+        if (await dialog.ShowDialog<bool>(this))
+        {
+            _autoFocus = dialog.AutoFocus;
+        }
     }
 
     private async void OpenSynTest()
     {
         var dialog = new SynTestWindow(_synEngine, _synTone, _synOctave, _synCSpeed, _synLength,
             _synVolume, _synFlag, _synMod);
-        await dialog.ShowDialog<bool>(this);
-        _synEngine = dialog.SynEngine;
-        _synTone = dialog.SynTone;
-        _synOctave = dialog.SynOctave;
-        _synCSpeed = dialog.SynCSpeed;
-        _synLength = dialog.SynLength;
-        _synVolume = dialog.SynVolume;
-        _synFlag = dialog.SynFlag;
-        _synMod = dialog.SynMod;
+        if (await dialog.ShowDialog<bool>(this))
+        {
+            _synEngine = dialog.SynEngine;
+            _synTone = dialog.SynTone;
+            _synOctave = dialog.SynOctave;
+            _synCSpeed = dialog.SynCSpeed;
+            _synLength = dialog.SynLength;
+            _synVolume = dialog.SynVolume;
+            _synFlag = dialog.SynFlag;
+            _synMod = dialog.SynMod;
+        }
     }
 
     private async void OpenUttTiming()
     {
         var dialog = new UttTimingWindow(_uttClickWav, _uttTempo, _uttPreCount, _uttMix);
-        await dialog.ShowDialog<bool>(this);
-        _uttClickWav = dialog.ClickWav;
-        _uttTempo = dialog.Tempo;
-        _uttPreCount = dialog.PreCount;
-        _uttMix = dialog.Mix;
+        if (await dialog.ShowDialog<bool>(this))
+        {
+            _uttClickWav = dialog.ClickWav;
+            _uttTempo = dialog.Tempo;
+            _uttPreCount = dialog.PreCount;
+            _uttMix = dialog.Mix;
+        }
     }
 
     private async void OpenBpm()
@@ -2242,10 +2536,18 @@ public partial class MainWindow : Window
             if (dialog.AutoAdjustRen2 != 0)
             {
                 var tool = Path.Combine(AppContext.BaseDirectory, "tools", "modifyPre.exe");
-                var adjusted = await Task.Run(() => GenParamAutoAdjust2.Apply(
-                    generated, directory, tool, dialog.AutoAdjustRen2Opt,
-                    dialog.AutoAdjustRen2Pattern, dialog.UnderScoreMode));
-                SetStatus(T("MFCC auto correction: {0} rows", adjusted));
+                if (!File.Exists(tool))
+                {
+                    // 旧版 tools/modifyPre.exe 随包分发；缺失时必须明确提示，不能静默 0 行。
+                    SetStatus(T("MFCC tool not found: {0}", tool));
+                }
+                else
+                {
+                    var adjusted = await Task.Run(() => GenParamAutoAdjust2.Apply(
+                        generated, directory, tool, dialog.AutoAdjustRen2Opt,
+                        dialog.AutoAdjustRen2Pattern, dialog.UnderScoreMode));
+                    SetStatus(T("MFCC auto correction: {0} rows", adjusted));
+                }
             }
 
             PushUndo();
@@ -2346,6 +2648,13 @@ public partial class MainWindow : Window
             }
         }
 
+        if (targetCount == 0)
+        {
+            await TkMessageBox.ShowAsync(this,
+                "No parameter matches the ust file.  The list was not changed.", "Error", "OK");
+            return;
+        }
+
         PushUndo();
         if (dialog.Action == ReadUstAction.DeleteEntries)
         {
@@ -2356,13 +2665,6 @@ public partial class MainWindow : Window
                 {
                     kept.Add(entries[i]);
                 }
-            }
-
-            if (kept.Count == 0)
-            {
-                await TkMessageBox.ShowAsync(this,
-                    "No parameter matches the ust file.  The list was not changed.", "Error", "OK");
-                return;
             }
 
             _currentSet.File.Entries.Clear();
@@ -2402,6 +2704,11 @@ public partial class MainWindow : Window
     private async void MergeOto()
     {
         if (_currentSet is null)
+        {
+            return;
+        }
+
+        if (!await ConfirmDiscardEdits())
         {
             return;
         }
@@ -2448,6 +2755,12 @@ public partial class MainWindow : Window
     {
         if (_currentSet is null)
         {
+            return;
+        }
+
+        if (!Directory.Exists(_currentSet.Directory))
+        {
+            SetStatus(T("recording folder not found: {0}", _currentSet.Directory));
             return;
         }
 
@@ -2882,7 +3195,12 @@ public partial class MainWindow : Window
             }
         }
 
+        var wasDirty = _dirty;
+        // 文件名是 oto 数据的一部分：先取快照，且只更新真正改成功的行。
+        var snapshot = Snapshot();
         var renamed = 0;
+        var failures = new List<string>();
+        var mapping = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in files.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileName(path);
@@ -2893,43 +3211,76 @@ public partial class MainWindow : Window
 
             try
             {
-                File.Move(path, Path.Combine(dir, "_" + name));
+                var newName = "_" + name;
+                File.Move(path, Path.Combine(dir, newName));
+                mapping[name] = newName;
                 renamed++;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // 既に _name が存在する場合は旧版同様にスキップ。
+                // 既に _name が存在する場合などは旧版同様にスキップし、FileName は書き換えない。
+                failures.Add($"{name}: {ex.Message}");
             }
+        }
+
+        if (renamed == 0)
+        {
+            SetDirty(wasDirty);
+            var emptyMessage = failures.Count == 0
+                ? T("Finished. (num=0)")
+                : T("Finished. (num=0)\n{0}", string.Join('\n', failures.Take(10)));
+            await TkMessageBox.ShowAsync(this, emptyMessage, "Insert '_'", "OK");
+            return;
         }
 
         foreach (var entry in _currentSet.File.Entries)
         {
-            if (!entry.FileName.StartsWith('_'))
+            if (mapping.TryGetValue(entry.FileName, out var newName))
             {
-                entry.FileName = "_" + entry.FileName;
+                entry.FileName = newName;
             }
         }
 
+        PushUndoSnapshot(snapshot);
         ParamTable.Refresh();
-        if (Canvas.WavPath is { } current && File.Exists(current))
+        if (Canvas.WavPath is { } current)
         {
-            var renamedPath = Path.Combine(dir, "_" + Path.GetFileName(current));
-            Canvas.LoadWav(File.Exists(renamedPath) ? renamedPath : current);
-            Canvas.SetEntry(_currentEntry);
-            Canvas.RefreshEntry();
+            var renamedPath = mapping.TryGetValue(Path.GetFileName(current), out var mapped)
+                ? Path.Combine(dir, mapped)
+                : current;
+            if (File.Exists(renamedPath))
+            {
+                Canvas.LoadWav(renamedPath);
+                Canvas.SetEntry(_currentEntry);
+                Canvas.RefreshEntry();
+            }
         }
 
         SetDirty(true);
-        await TkMessageBox.ShowAsync(this, T("Finished. (num={0})", renamed), "Insert '_'", "OK");
+        var messageText = T("Finished. (num={0})", renamed);
+        if (failures.Count > 0)
+        {
+            messageText += "\n" + T("failed: {0}", string.Join(", ", failures.Take(10)));
+        }
+
+        await TkMessageBox.ShowAsync(this, messageText, "Insert '_'", "OK");
     }
 
     private void OpenExternal(string url)
     {
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        try
         {
-            FileName = url,
-            UseShellExecute = true,
-        });
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+                                       or IOException or UnauthorizedAccessException)
+        {
+            SetStatus(T("failed to open: {0}", ex.Message));
+        }
     }
 
     private void ZoomFactor(double factor)
@@ -2969,6 +3320,136 @@ public partial class MainWindow : Window
             : $"setParam 4.0-b170506{(dirty ? " *" : string.Empty)}";
     }
 
+    private enum UnsavedAction
+    {
+        Save,
+        Discard,
+        Cancel,
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (_forceClose || !_dirty ||
+            e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown)
+        {
+            base.OnClosing(e);
+            return;
+        }
+
+        // dirty 时先取消关闭，异步确认后再真正 Close，避免在 Closing 里同步等待对话框。
+        e.Cancel = true;
+        if (_closePromptRunning)
+        {
+            return;
+        }
+
+        _closePromptRunning = true;
+        Dispatcher.UIThread.Post(() => _ = ConfirmExitAsync(), DispatcherPriority.Normal);
+    }
+
+    private async Task ConfirmExitAsync()
+    {
+        try
+        {
+            var action = await AskUnsavedChangesAsync(
+                T("The current voice configuration has unsaved changes. Save before exiting?"));
+            switch (action)
+            {
+                case UnsavedAction.Cancel:
+                    return;
+                case UnsavedAction.Save when !SaveCurrentSet():
+                    return;
+            }
+
+            _forceClose = true;
+            Close();
+        }
+        finally
+        {
+            _closePromptRunning = false;
+        }
+    }
+
+    /// <summary>当前 set 有未保存修改时询问；Save 成功或明确放弃才返回 true。</summary>
+    private async Task<bool> ConfirmDiscardEdits()
+    {
+        if (!_dirty)
+        {
+            return true;
+        }
+
+        var action = await AskUnsavedChangesAsync(
+            T("The current voice configuration has unsaved changes. Save before continuing?"));
+        return action switch
+        {
+            UnsavedAction.Save => SaveCurrentSet(),
+            UnsavedAction.Discard => true,
+            _ => false,
+        };
+    }
+
+    private async Task<UnsavedAction> AskUnsavedChangesAsync(string message)
+    {
+        var dialog = new Window
+        {
+            Title = T("Confirmed"),
+            SizeToContent = SizeToContent.WidthAndHeight,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)),
+            FontFamily = new FontFamily("Tahoma"),
+            FontSize = 12,
+        };
+
+        var root = new Grid
+        {
+            Margin = new Thickness(16, 16, 16, 12),
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto),
+            },
+        };
+        root.Children.Add(new TextBlock
+        {
+            Text = message,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 520,
+        });
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 16, 0, 0),
+        };
+        Grid.SetRow(panel, 1);
+        root.Children.Add(panel);
+
+        var result = UnsavedAction.Cancel;
+        void AddButton(string text, UnsavedAction action)
+        {
+            var button = new Button { Content = text, MinWidth = 72 };
+            button.Click += (_, _) =>
+            {
+                result = action;
+                dialog.Close();
+            };
+            panel.Children.Add(button);
+        }
+
+        // TkMessageBox 只支持 Yes/No 或 OK，这里用同样的外观实现三选。
+        AddButton(T("Save"), UnsavedAction.Save);
+        AddButton(T("Don't Save"), UnsavedAction.Discard);
+        AddButton(T("Cancel"), UnsavedAction.Cancel);
+
+        dialog.Content = root;
+        LocalizationService.Apply(dialog);
+        await dialog.ShowDialog(this);
+        return result;
+    }
+
     private void TogglePlay()
     {
         var path = Canvas.WavPath;
@@ -2987,7 +3468,7 @@ public partial class MainWindow : Window
         SetStatus(T("playing S-E..."));
     }
 
-    private void PlaySyn()
+    private async void PlaySyn()
     {
         if (AudioPlayback.IsPlaying)
         {
@@ -3035,10 +3516,11 @@ public partial class MainWindow : Window
                      $"{_synTone}{_synOctave}",
                      _synCSpeed,
                      _synFlag,
-                     (entry.S.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
+                     // 旧版 playSyn 直接传 paramU 的毫秒值，不能除以 1000 变成秒。
+                     entry.S.Value.ToString("0.###", CultureInfo.InvariantCulture),
                      _synLength,
-                     (entry.C.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
-                     (entry.E.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
+                     entry.C.Value.ToString("0.###", CultureInfo.InvariantCulture),
+                     entry.E.Value.ToString("0.###", CultureInfo.InvariantCulture),
                      _synVolume,
                      _synMod,
                  })
@@ -3051,29 +3533,120 @@ public partial class MainWindow : Window
             using var process = System.Diagnostics.Process.Start(start);
             if (process is null)
             {
-                return;
-            }
-
-            process.WaitForExit(120000);
-            if (!File.Exists(output))
-            {
+                TryDeleteFile(output);
                 SetStatus(T("synthesis failed."));
                 return;
             }
 
-            AudioPlayback.Play(WavDecoder.Read(output));
-            SetStatus(T("playing synthesized voice..."));
+            // RedirectStandardOutput/Error 后必须同时读走管道，否则引擎输出一多就会死锁。
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            var timedOut = false;
+            using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(120)))
+            {
+                try
+                {
+                    await process.WaitForExitAsync(cancellation.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    timedOut = true;
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                                                   or System.ComponentModel.Win32Exception or NotSupportedException)
+                    {
+                        SetStatus(T("synthesis timeout; failed to stop the engine: {0}", ex.Message));
+                    }
+
+                    try
+                    {
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+                    {
+                        // 进程已退出或已无法等待，下面按 HasExited 判断。
+                    }
+                }
+            }
+
+            var stdout = string.Empty;
+            var stderr = string.Empty;
             try
             {
-                File.Delete(output);
+                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5));
+                stdout = await stdoutTask;
+                stderr = await stderrTask;
             }
-            catch (IOException)
+            catch (TimeoutException)
             {
+                // 引擎被杀但没有及时关闭输出管道：不再等待，避免 UI 线程卡死。
             }
+
+            var exitCode = process.HasExited ? process.ExitCode : -1;
+            if (timedOut || exitCode != 0 || !File.Exists(output))
+            {
+                TryDeleteFile(output);
+                var detail = OneLine(stderr);
+                if (detail.Length == 0)
+                {
+                    detail = OneLine(stdout);
+                }
+
+                if (detail.Length > 200)
+                {
+                    detail = detail[..200];
+                }
+
+                if (timedOut)
+                {
+                    SetStatus(detail.Length > 0
+                        ? T("synthesis timed out: {0}", detail)
+                        : T("synthesis timed out."));
+                }
+                else if (detail.Length > 0)
+                {
+                    SetStatus(T("synthesis failed: {0}", detail));
+                }
+                else
+                {
+                    SetStatus(T("synthesis failed (exit code {0}).", exitCode));
+                }
+
+                return;
+            }
+
+            AudioPlayback.Play(WavDecoder.Read(output));
+            SetStatus(TryDeleteFile(output)
+                ? T("playing synthesized voice...")
+                : T("playing synthesized voice... (temporary file could not be deleted)"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
+            TryDeleteFile(output);
             SetStatus(T("synthesis failed: {0}", ex.Message));
+        }
+    }
+
+    private static string OneLine(string text)
+        => text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+    private static bool TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -3259,6 +3832,7 @@ public partial class MainWindow : Window
         {
             Canvas.SetS = !Canvas.SetS;
             ParamTable.KeepOtherParamsAbsolute = Canvas.SetS;
+            SyncSetSPChecks();
             e.Handled = true;
             return;
         }
@@ -3266,6 +3840,7 @@ public partial class MainWindow : Window
         if (shift && e.Key == Key.P)
         {
             Canvas.SetP = !Canvas.SetP;
+            SyncSetSPChecks();
             e.Handled = true;
             return;
         }
