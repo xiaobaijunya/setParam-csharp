@@ -1071,7 +1071,30 @@ public partial class MainWindow : Window
         }
 
         RebuildScaleMenu();
+        SyncENotationFromEntries();
         SetDirty(_dirty);
+    }
+
+    /// <summary>
+    /// 载入音库后让"右空白记法"菜单跟文件实际记法一致（全负→负记法，全正→正记法，混合则不动）。
+    /// 只同步 UI 状态，不改任何数据；写回规则本身由 <see cref="ParamCanvas.EffectivePositiveE"/> 保证。
+    /// </summary>
+    private void SyncENotationFromEntries()
+    {
+        if (_currentSet is null)
+        {
+            return;
+        }
+
+        var detected = RightBlankNotation.Detect(
+            _currentSet.File.Entries.Where(entry => !entry.E.IsEmpty).Select(entry => entry.E.Value));
+        if (detected is null || Canvas.SetE == detected.Value)
+        {
+            return;
+        }
+
+        Canvas.SetE = detected.Value;
+        SyncENotationChecks();
     }
 
     private async void HandleOpenRequest(VLabelerOpenRequest request)
@@ -1845,7 +1868,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool SetEValue() => Canvas.SetE;
+    private bool SetEValue() => Canvas.EffectivePositiveE;
 
     private async void OpenCutWav()
     {

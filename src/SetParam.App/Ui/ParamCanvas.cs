@@ -94,6 +94,22 @@ public sealed class ParamCanvas : Control
     /// <summary>Old setE: true = right blank as positive (from file end); false = negative (from S).</summary>
     public bool SetE { get; set; } = true;
 
+    /// <summary>
+    /// 写回 E 时实际采用的记法。
+    /// 只要当前条目的 E 有非零值，就跟随它自己的符号（负值就继续写负值），
+    /// 避免"打开负记法 oto 后拖一下右空白就变正数"。E 为空/0 时才用 <see cref="SetE"/>。
+    /// </summary>
+    public bool EffectivePositiveE
+    {
+        get
+        {
+            var entry = _entry;
+            return entry is null
+                ? SetE
+                : RightBlankNotation.ShouldWritePositive(!entry.E.IsEmpty, entry.E.Value, SetE);
+        }
+    }
+
     public ParamKind? FollowKind { get; set; }
 
     /// <summary>旧版 v(minusO)：O 允许为负。</summary>
@@ -977,13 +993,21 @@ public sealed class ParamCanvas : Control
     private void WriteValues(ParamValues values, bool positiveE)
     {
         var entry = _entry!;
-        entry.S = OtoValue.FromValue(values.S * 1000d);
-        entry.O = OtoValue.FromValue((values.O - values.S) * 1000d);
-        entry.P = OtoValue.FromValue((values.P - values.S) * 1000d);
-        entry.C = OtoValue.FromValue((values.C - values.S) * 1000d);
+
+        // 整数毫秒模式下按毫秒取整：否则 "O = 90ms" 会因为 (0.49-0.40)*1000 = 89.999… 掉成 89.999。
+        double ToMs(double seconds) => IntegerMilliseconds
+            ? Math.Round(seconds * 1000d, MidpointRounding.AwayFromZero)
+            : seconds * 1000d;
+
+        var sMs = ToMs(values.S);
+        entry.S = OtoValue.FromValue(sMs);
+        entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
+        entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
+        entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
+        var eMs = ToMs(values.E);
         entry.E = OtoValue.FromValue(positiveE
-            ? (_wav!.DurationSeconds - values.E) * 1000d
-            : (values.S - values.E) * 1000d);
+            ? Math.Round(_wav!.DurationSeconds * 1000d) - eMs
+            : sMs - eMs);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -1016,7 +1040,7 @@ public sealed class ParamCanvas : Control
                     AllowNegativeO = AllowNegativeO,
                     IntegerMilliseconds = IntegerMilliseconds,
                 });
-                WriteValues(result, SetE);
+                WriteValues(result, EffectivePositiveE);
                 EntryValuesChanged?.Invoke();
                 InvalidateVisual();
                 e.Handled = true;
@@ -1080,7 +1104,7 @@ public sealed class ParamCanvas : Control
             LinkAllParams = linkAll,
         });
 
-        WriteValues(result, SetE);
+        WriteValues(result, EffectivePositiveE);
         EntryValuesChanged?.Invoke();
         InvalidateVisual();
     }

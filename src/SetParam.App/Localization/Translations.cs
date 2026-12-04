@@ -1,4 +1,4 @@
-namespace SetParam.App.Localization;
+﻿namespace SetParam.App.Localization;
 
 /// <summary>以英文原文为 key 的静态翻译表（ja / zh-CN）。</summary>
 internal static class Translations
@@ -212,8 +212,8 @@ internal static class Translations
             ["Always On Top"] = new("常に最前面表示", "始终置顶"),
             ["Set Transparency Rate"] = new("画面を透過する", "窗口透明度"),
             ["Preferences"] = new("詳細設定", "详细设置"),
-            ["Show F0"] = new("F0を表示", "显示 F0"),
-            ["Show Power"] = new("パワーを表示", "显示功率"),
+            ["Show F0"] = new("音高（F0）を表示", "显示音高（F0）"),
+            ["Show Power"] = new("エネルギー（パワー）を表示", "显示能量（功率）"),
             ["Show Spectrum"] = new("スペクトルを表示", "显示频谱"),
             ["Show Waveform"] = new("波形を表示", "显示波形"),
             ["x1 (Always Show Whole Waveform)"] = new("常にwav全体を表示する", "始终显示完整波形"),
