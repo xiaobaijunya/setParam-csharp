@@ -58,6 +58,9 @@ public sealed class TkTable : UserControl
     private int _anchorRow;
     private int _anchorColumn = 1;
     private bool _dragSelect;
+
+    /// <summary>在“音”标题列按下时 = 整行选择（旧版 tktable 点行标题选整行）。</summary>
+    private bool _rowSelect;
     private int _firstRow;
     private int _editRow = -1;
     private int _editColumn = -1;
@@ -166,13 +169,22 @@ public sealed class TkTable : UserControl
         set
         {
             _selectedColumn = Math.Clamp(value, 0, ColumnCount - 1);
-            _anchorColumn = _selectedColumn;
-            _anchorRow = _selectedRow;
+            // 拖动选择期间不能重置锚点：AutoFocus 会在每次 SelectionChanged 里改列，
+            // 一旦重置锚点，矩形选区就永远塌成当前单格（用户报的“表格不能多选”）。
+            if (!_dragSelect)
+            {
+                _anchorColumn = _selectedColumn;
+                _anchorRow = _selectedRow;
+            }
+
             _surface.InvalidateVisual();
         }
     }
 
     public int VisibleRows => Math.Max((int)((_surface.Bounds.Height - HeaderHeight) / RowHeight), 1);
+
+    /// <summary>正在用鼠标拖拽选择矩形区域（供主窗口跳过 AutoFocus 改列）。</summary>
+    public bool IsDragSelecting => _dragSelect;
 
     public event EventHandler? SelectionChanged;
 
@@ -299,6 +311,12 @@ public sealed class TkTable : UserControl
             : Math.Clamp(1 + (int)((point.X - TitleWidth) / ColumnWidth), 1, ColumnCount - 1);
 
         var changed = row != _selectedRow;
+        if (!extend)
+        {
+            // 标题列（音）按下 = 整行选择；参数列按下 = 单元格/矩形选择。
+            _rowSelect = column == 0;
+        }
+
         _selectedRow = row;
         _selectedColumn = column;
         if (!extend)
@@ -350,10 +368,20 @@ public sealed class TkTable : UserControl
     }
 
     private (int FirstRow, int FirstColumn, int LastRow, int LastColumn) SelectionRect()
-        => (_anchorRow <= _selectedRow ? _anchorRow : _selectedRow,
+    {
+        var firstRow = _anchorRow <= _selectedRow ? _anchorRow : _selectedRow;
+        var lastRow = _anchorRow >= _selectedRow ? _anchorRow : _selectedRow;
+        if (_rowSelect)
+        {
+            // 整行选择：横向覆盖 1..ColumnCount-1（旧版点行标题后命令作用于整行）。
+            return (firstRow, 1, lastRow, ColumnCount - 1);
+        }
+
+        return (firstRow,
             _anchorColumn <= _selectedColumn ? _anchorColumn : _selectedColumn,
-            _anchorRow >= _selectedRow ? _anchorRow : _selectedRow,
+            lastRow,
             _anchorColumn >= _selectedColumn ? _anchorColumn : _selectedColumn);
+    }
 
     /// <summary>当前矩形选区（用于复制/批量改值）。</summary>
     public IReadOnlyList<(int Row, int Column)> GetSelectedCells()

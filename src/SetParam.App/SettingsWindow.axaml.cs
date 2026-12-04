@@ -627,6 +627,9 @@ public partial class SettingsWindow : Window
         Settings.F0.WindowSeconds = F0WindowLength;
         Settings.F0.MinHz = F0Min;
         Settings.F0.MaxHz = F0Max;
+        // 显示范围（Maximum/Minimum 音名）独立于分析范围，旧版存 f0(showMaxFreq/showMinFreq)。
+        Settings.F0.ShowMinHz = F0ShowMinFreq;
+        Settings.F0.ShowMaxHz = F0ShowMaxFreq;
         Settings.F0.FixRange = F0FixRange;
         Settings.F0.ShowToneLines = F0ShowToneLine;
         Settings.F0.ShowTargetLine = F0ShowTgtLine;
@@ -666,6 +669,15 @@ public partial class SettingsWindow : Window
         F0Min = settings.F0.MinHz;
         F0Max = settings.F0.MaxHz;
         F0FixRange = settings.F0.FixRange;
+        if (settings.F0.ShowMaxHz > 0)
+        {
+            (F0ShowMaxTone, F0ShowMaxOctave) = ToneFromFrequency(settings.F0.ShowMaxHz);
+        }
+
+        if (settings.F0.ShowMinHz > 0)
+        {
+            (F0ShowMinTone, F0ShowMinOctave) = ToneFromFrequency(settings.F0.ShowMinHz);
+        }
         F0ShowToneLine = settings.F0.ShowToneLines;
         F0ShowTgtLine = settings.F0.ShowTargetLine;
         F0Unit = string.Equals(settings.F0.Unit, "Hz", StringComparison.OrdinalIgnoreCase)
@@ -702,6 +714,23 @@ public partial class SettingsWindow : Window
         }
 
         return (int)(27.5 * Math.Pow(2, octave + (index - 9) / 12.0) + 0.5);
+    }
+
+    /// <summary>把频率换算成最接近的音名 + 八度（ToneFrequency 的逆运算）。</summary>
+    private static (string Tone, int Octave) ToneFromFrequency(double hz)
+    {
+        if (hz <= 0)
+        {
+            return ("A", 4);
+        }
+
+        // 以 A4=440 为基准，半音索引 0..11 对应 A A# B C C# D D# E F F# G G#
+        var semitone = 69 + (12 * Math.Log2(hz / 440d));
+        var rounded = (int)Math.Round(semitone);
+        var octave = (rounded / 12) - 1;
+        var pitchClass = ((rounded % 12) + 12) % 12;
+        string[] names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        return (names[pitchClass], octave);
     }
 
     private static (string Tone, int Octave) CalcTone(string tone, int octave, int add)

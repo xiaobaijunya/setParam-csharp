@@ -447,3 +447,27 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
 
 截图 `docs/screenshots/fix-e-p-block-moves-E.png`。
 单测：`MoveP_WithMovePMovesOthers_KeepsRelativePositions`、`..._NegativeNotation_MovesWholeBlockIncludingE`、`..._ClampsWholeBlockAtFileStart` 共 3 例按"整块含 E"语义重写，271 全绿。
+
+---
+
+## 12. v1.1.8：表格多选 + 详细设置的音高显示范围
+
+### 12.1 表格不能多选（真 bug）
+- 根因：矩形选区本来是实现的，但 **AutoFocus 在每次 `SelectionChanged` 里调用 `ParamTable.SelectedColumn = ...`**，而该 setter 无条件 `_anchorRow/_anchorColumn = 当前格`，于是拖动过程中锚点每帧被重置 → 选区永远塌成单格。
+- 修复：
+  - `TkTable.SelectedColumn` 的 setter 在 `_dragSelect` 期间**不重置锚点**；
+  - 新增 `TkTable.IsDragSelecting`；
+  - `MainWindow.FocusAutoFocusParam` 在拖拽中或已有矩形选区（`GetSelectedCells().Count > 1`）时直接返回；
+  - 顺手补旧版 tktable 行为：在「音」标题列按下 = **整行选择**（横向覆盖 1..5 列）。
+- 实测：拖选出 3 行 × 1 列的矩形、5 行 × 全列矩形，选中块按 `SelectedBackground` 高亮（截图 `fix-table-multiselect.png`、`fix-table-multiselect-column.png`）。
+
+### 12.2 详细设置改「音高显示范围」界面不变（真 bug）
+- 根因两层：
+  1. `SettingsWindow.SyncSettings` 只写了 `F0.MinHz/MaxHz`（分析范围），**显示范围（Maximum/Minimum 音名）根本没有持久化字段**；
+  2. `ParamCanvas` 的 F0 轴只用 `F0MinHz/F0MaxHz`，所以改了也没人读。
+- 修复：
+  - `F0Settings` 新增 `ShowMinHz` / `ShowMaxHz`（旧版 `f0(showMinFreq)/f0(showMaxFreq)`）；
+  - `SettingsWindow.SyncSettings` 写入这两个值；`ApplyModelToProperties` 用新增的 `ToneFromFrequency()` 把 Hz 还原成音名+八度；
+  - `MainWindow.ApplySettings` 用 `ShowMinHz/ShowMaxHz`（>0 时）喂给画布，否则回退分析范围。
+- 实测：settings 里 `showMaxHz=2093 (C7)` 时 F0 轴顶端显示 **C7**、中间 F#4、底端 C2（截图 `fix-f0-display-range.png`）；在详细设置里点「确定」后 `showMaxHz` 会被正确写回（实测 523 = C5）。
+- 说明：八度下拉沿用旧版 `sv(sinScaleMin..sinScaleMax)` = **2..5**，所以显示范围只能落在 C2..B5（旧版同样如此）；超出范围的 Hz 会被夹到最近的可选八度。

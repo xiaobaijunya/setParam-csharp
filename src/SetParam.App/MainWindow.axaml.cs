@@ -1722,8 +1722,10 @@ public partial class MainWindow : Window
         };
         Canvas.F0FrameSeconds = _settings.F0.FrameSeconds;
         Canvas.F0WindowSeconds = _settings.F0.WindowSeconds;
-        Canvas.F0MinHz = _settings.F0.MinHz;
-        Canvas.F0MaxHz = _settings.F0.MaxHz;
+        // 画布的 F0 上下限只用于绘制：优先用“显示范围”（旧版 f0(showMinFreq/showMaxFreq)），
+        // 没设置过才退回分析范围。
+        Canvas.F0MinHz = _settings.F0.ShowMinHz > 0 ? _settings.F0.ShowMinHz : _settings.F0.MinHz;
+        Canvas.F0MaxHz = _settings.F0.ShowMaxHz > 0 ? _settings.F0.ShowMaxHz : _settings.F0.MaxHz;
         Canvas.F0FixRange = _settings.F0.FixRange;
         Canvas.F0UseSemitone = string.Equals(_settings.F0.Unit, "Semitone", StringComparison.OrdinalIgnoreCase);
         Canvas.F0ShowToneLines = _settings.F0.ShowToneLines;
@@ -4755,6 +4757,12 @@ public partial class MainWindow : Window
             _ => -1,
         };
         if (column <= 0)
+        {
+            return;
+        }
+
+        // 拖拽多选 / 已有矩形选区时不要改列：改列会重置锚点，把选区塌成单格。
+        if (ParamTable.IsDragSelecting || ParamTable.GetSelectedCells().Count > 1)
         {
             return;
         }
