@@ -66,4 +66,58 @@ public class SettingsStorePersistenceTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void Load_JsonWithUnknownEditingFields_IsCompatible()
+    {
+        // UI 侧自己保存 AutoFocus/SynTest 等字段时，Core 的 EditingSettings 必须继续能解析，
+        // 不能因为多出未知属性就让整个设置回到默认值。
+        var dir = Path.Combine(Path.GetTempPath(), "setparam-settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            File.WriteAllText(path, """
+                {
+                  "version": 1,
+                  "editing": {
+                    "integerMilliseconds": true,
+                    "autoFocus": "S",
+                    "synTest": 1
+                  },
+                  "appearance": { "language": "ja" },
+                  "unknownTopLevel": { "anything": [1, 2, 3] }
+                }
+                """);
+
+            var loaded = SettingsStore.Load(path);
+
+            Assert.True(loaded.Editing.IntegerMilliseconds);
+            Assert.Equal("ja", loaded.Appearance.Language);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_JsonWithoutEditingSection_UsesDefaults()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "setparam-settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            File.WriteAllText(path, """{ "version": 1 }""");
+
+            var loaded = SettingsStore.Load(path);
+
+            Assert.False(loaded.Editing.IntegerMilliseconds);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

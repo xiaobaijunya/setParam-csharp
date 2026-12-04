@@ -145,4 +145,52 @@ public class OtoFileTests
 
         Assert.Equal("a.wav=a,10.0,25.678,30,40,50\n", file.ToText());
     }
+
+    [Fact]
+    public void Load_ByDefault_KeepsEntriesWithMissingWav()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "setparam-oto-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var otoPath = Path.Combine(dir, "oto.ini");
+            File.WriteAllText(otoPath, "a.wav=a,1,2,3,4,5\nmissing.wav=b,1,2,3,4,5\n");
+            File.WriteAllBytes(Path.Combine(dir, "a.wav"), []);
+
+            var file = OtoFile.Load(otoPath, OtoEncodings.Utf8, loadComments: false);
+
+            Assert.Equal(2, file.Entries.Count);
+            Assert.Empty(file.Warnings);
+            Assert.Equal(new[] { "a.wav", "missing.wav" }, file.Entries.Select(e => e.FileName));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_SkipMissingWav_DropsRowsLikeLegacyReadParamFile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "setparam-oto-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var otoPath = Path.Combine(dir, "oto.ini");
+            File.WriteAllText(otoPath, "a.wav=a,1,2,3,4,5\nmissing.wav=b,1,2,3,4,5\n");
+            File.WriteAllBytes(Path.Combine(dir, "a.wav"), []);
+
+            var file = OtoFile.Load(otoPath, OtoEncodings.Utf8, loadComments: false, skipMissingWav: true);
+
+            var entry = Assert.Single(file.Entries);
+            Assert.Equal("a.wav", entry.FileName);
+            Assert.Contains(file.Warnings, w => w.Contains("missing.wav", StringComparison.Ordinal));
+            // 写回时只保留存在的行。
+            Assert.Equal("a.wav=a,1,2,3,4,5\n", file.ToText());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

@@ -11,8 +11,9 @@ public enum ParamKind
 }
 
 /// <summary>
-/// 一行的参数（秒，绝对位置）。E 是绝对时间；<see cref="EIsRelativeToS"/> 只表示 oto 里的 E&lt;0
-/// （相对 S 的写法），默认约束下移动 S 时绝对右边界保持不动，写回时再按 E = S - Eabs 重算数值。
+/// 一行的参数（秒，绝对位置）。E 是绝对时间；<see cref="EIsRelativeToS"/> 表示 oto 里的 E&lt;0
+/// （相对 S 的写法，右空白 = |E|）。默认约束下移动 S 时正记法的绝对右边界保持不动；
+/// 负记法下右边界跟着 S 平移（相对长度不变），见 <see cref="ParamConstraints"/>。
 /// </summary>
 public readonly record struct ParamValues(
     double S,
@@ -58,6 +59,12 @@ public sealed class ParamConstraintOptions
 ///
 /// 已实现：S / E / O / P / C 的常规挤压（blankBroom 推或挡）、setS=0 的整体平移、
 /// setP=0 的 P 拖动保持相对关系，以及 LinkAll 联动平移。
+/// <para>
+/// 负记法（<see cref="ParamValues.EIsRelativeToS"/>，oto 里 E&lt;0）按“相对 S 的右空白”处理：
+/// 拖 S / 拖 P（setP=0）时 E 跟着 S 平移，相对长度不变；E 不参与对 S 的推挤或阻挡。
+/// 正记法（E = 距文件末尾）保持旧行为：右边界不动，blankBroom 决定推 E 还是被 E 挡住。
+/// 所有分支最终都保证 <c>E &gt;= S</c>，不会产生会被读回成正记法的中间结果。
+/// </para>
 /// </summary>
 public static class ParamConstraints
 {
@@ -99,6 +106,13 @@ public static class ParamConstraints
                 RoundMilliseconds(result.C),
                 RoundMilliseconds(result.E),
                 result.EIsRelativeToS);
+        }
+
+        // 硬不变量：负记法（E<0 = 相对 S 的右空白）下右边界永远不能跑到 S 左边，
+        // 否则写回时会算出正数 E，下一次读回被当成“距文件末尾”，右边界跳到文件末尾一侧。
+        if (result.EIsRelativeToS && result.E < result.S)
+        {
+            result = result with { E = result.S };
         }
 
         return result;
@@ -176,8 +190,6 @@ public static class ParamConstraints
         }
 
         // setS=1（默认）：其它参数在 wav 里的绝对位置不变，只重算数值。
-        // E 始终是绝对时间：正 E（距末尾）和负 E（相对 S 记法）都不能被 S 平移；
-        // 负 E 写回 oto 时由 WriteValues 按 E = S - Eabs 重算，所以数值会随 S 改变。
         var target = Math.Clamp(newS, 0, length);
         var e = Math.Clamp(v.E, 0, length);
         var o = v.O;
@@ -192,7 +204,10 @@ public static class ParamConstraints
             if (constrainO && target > o) o = target;
             if (target > p) p = target;
             if (target > c) c = target;
-            if (target > e) e = target;
+
+            // 正记法（E = 距文件末尾）的右边界是绝对位置，S 越过它时把它推到 S。
+            // 负记法（E = 相对 S 的右空白）不参与推挤：右边界跟着 S 平移，见下面。
+            if (!v.EIsRelativeToS && target > e) e = target;
         }
         else
         {
@@ -201,8 +216,22 @@ public static class ParamConstraints
             if (constrainO) limit = Math.Min(limit, o);
             limit = Math.Min(limit, p);
             limit = Math.Min(limit, c);
-            limit = Math.Min(limit, e);
+
+            // 负记法的右边界永远在 S 右侧（相对长度），不该反过来挡住 S。
+            if (!v.EIsRelativeToS) limit = Math.Min(limit, e);
             target = Math.Clamp(limit, 0, length);
+        }
+
+        if (v.EIsRelativeToS)
+        {
+            // 负记法：右空白是“相对 S 的长度”，拖 S 时必须让右边界跟着 S 平移，
+            // 保持写回数值不变（-150 拖完仍然是 -150），而不是把绝对右边界钉在原地。
+            e = Math.Clamp(v.E + (target - oldS), 0, length);
+            if (e < target)
+            {
+                // 防御损坏数据（E 本来就在 S 左边）：至少保证 eAbs >= S。
+                e = target;
+            }
         }
 
         return v with { S = target, O = o, P = p, C = c, E = e };
@@ -259,9 +288,30 @@ public static class ParamConstraints
     {
         if (options.MovePMovesOthers)
         {
+            var diff = newP - v.P;
+            if (v.EIsRelativeToS)
+            {
+                // 负记法：P 拖动会让 S 平移，右边界必须跟着 S 一起平移，保持相对长度。
+                var oFloorR = options.AllowNegativeO ? -length : 0d;
+                diff = Math.Clamp(diff, -v.S, length - v.S);
+                var sR = Math.Clamp(v.S + diff, 0, length);
+                var eR = Math.Clamp(v.E + diff, 0, length);
+                if (eR < sR)
+                {
+                    eR = sR;
+                }
+
+                return new ParamValues(
+                    sR,
+                    Math.Clamp(v.O + diff, oFloorR, length),
+                    Math.Clamp(v.P + diff, 0, length),
+                    Math.Clamp(v.C + diff, 0, length),
+                    eR,
+                    true);
+            }
+
             // 旧版 setP=0（source_proc-setParam.tcl:8442）：P 与 S/O/C 的相对位置保持不变，
             // 即 S/O/P/C 一起平移，E（绝对右边界）通常不动，仅当 S/E 越界时整块一起被夹住。
-            var diff = newP - v.P;
             var eMoves = false;
             if (diff > 0 && v.E + diff > length)
             {

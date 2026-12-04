@@ -58,8 +58,15 @@ public sealed class OtoFile
     /// <summary>
     /// 读取 oto.ini。<paramref name="encoding"/> 是检测结果；
     /// 若文件带 BOM，BOM 优先（UTF-8/UTF-16/UTF-32）。
+    /// <paramref name="skipMissingWav"/> 对应旧版 <c>readParamFile</c>（proc-setParam.tcl:6980）：
+    /// wav 不存在的行不注册（默认关闭，保持读取即完整往返的兼容行为）。
+    /// 跳过的行会记入 <see cref="Warnings"/>；注释文件在过滤之后才读取，行号与保留的行对齐。
     /// </summary>
-    public static OtoFile Load(string path, Encoding encoding, bool loadComments = true)
+    public static OtoFile Load(
+        string path,
+        Encoding encoding,
+        bool loadComments = true,
+        bool skipMissingWav = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(encoding);
@@ -68,12 +75,43 @@ public sealed class OtoFile
         var file = Parse(bytes, encoding);
         file.SourcePath = path;
 
+        if (skipMissingWav)
+        {
+            file.RemoveEntriesWithMissingWav(Path.GetDirectoryName(path));
+        }
+
         if (loadComments)
         {
             file.LoadComments(path);
         }
 
         return file;
+    }
+
+    /// <summary>就地删除 wav 文件不存在的条目（旧版 readParamFile 的行为），并记录 warning。</summary>
+    private void RemoveEntriesWithMissingWav(string? directory)
+    {
+        var kept = new List<OtoEntry>(Entries.Count);
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            var entry = Entries[i];
+            var fullPath = string.IsNullOrEmpty(directory)
+                ? entry.FileName
+                : Path.Combine(directory, entry.FileName);
+            if (string.IsNullOrEmpty(entry.FileName) || !File.Exists(fullPath))
+            {
+                _warnings.Add($"第 {i + 1} 个条目的 wav 不存在，已跳过：{entry.FileName}");
+                continue;
+            }
+
+            kept.Add(entry);
+        }
+
+        if (kept.Count != Entries.Count)
+        {
+            Entries.Clear();
+            Entries.AddRange(kept);
+        }
     }
 
     /// <summary>从字节解析；不读取 comment 文件。</summary>

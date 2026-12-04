@@ -23,21 +23,39 @@ public sealed class PowerOptions
 /// </summary>
 public static class PowerAnalyzer
 {
-    public static double[] Compute(WavData wav, PowerOptions? options = null)
+    /// <summary>
+    /// 计算功率序列（dB）。<paramref name="startSeconds"/> / <paramref name="endSeconds"/>
+    /// 对应旧版 Snack <c>power -start/-end</c>：第 0 帧从 <paramref name="startSeconds"/> 起算；
+    /// <paramref name="endSeconds"/> 为 NaN（默认）时算到文件末尾。
+    /// </summary>
+    public static double[] Compute(
+        WavData wav,
+        PowerOptions? options = null,
+        double startSeconds = 0,
+        double endSeconds = double.NaN)
     {
         ArgumentNullException.ThrowIfNull(wav);
         options ??= new PowerOptions();
         var hop = Math.Max((int)Math.Round(options.FrameSeconds * wav.SampleRate), 1);
         var windowLength = Math.Max((int)Math.Round(options.WindowSeconds * wav.SampleRate), 2);
         var window = BuildWindow(options.Window, windowLength);
-        var frames = Math.Max((wav.FrameCount + hop - 1) / hop, 1);
+
+        var startSample = Math.Clamp(
+            (int)Math.Round(Math.Max(startSeconds, 0) * wav.SampleRate),
+            0,
+            Math.Max(wav.FrameCount, 0));
+        var endSample = double.IsNaN(endSeconds)
+            ? wav.FrameCount
+            : Math.Clamp((int)Math.Round(endSeconds * wav.SampleRate), startSample, wav.FrameCount);
+        var frameCount = Math.Max(endSample - startSample, 0);
+        var frames = Math.Max((frameCount + hop - 1) / hop, 1);
         var values = new double[frames];
         var channels = wav.Channels;
         var preEmphasis = Math.Clamp(options.PreEmphasis, 0, 1);
 
         for (var frame = 0; frame < frames; frame++)
         {
-            var start = frame * hop;
+            var start = startSample + (frame * hop);
             double sum = 0;
             var previous = 0.0;
             for (var i = 0; i < windowLength; i++)

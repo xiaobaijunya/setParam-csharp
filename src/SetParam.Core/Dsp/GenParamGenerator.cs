@@ -24,6 +24,12 @@ public sealed class GenParamOptions
     public bool AutoAdjustRen { get; init; } = true;
     public double SearchRangeSeconds { get; init; } = 0.3;
 
+    /// <summary>旧版 <c>genParam(vLow)</c>：功率凹陷阈值（相对平均功率的 dB 差），默认 5。</summary>
+    public double AutoAdjustRenVLowDb { get; init; } = 5;
+
+    /// <summary>旧版 <c>setSto0</c>：S 为负时夹到 0，同时调整相对参数保持绝对位置（默认开启）。</summary>
+    public bool ClampStartToZero { get; init; } = true;
+
     /// <summary>旧版 sortRecList：优先处理的 wav 文件名（不含扩展名）。</summary>
     public IReadOnlyList<string>? FileOrder { get; init; }
 }
@@ -125,7 +131,7 @@ public static class GenParamGenerator
                     if (wav is not null)
                     {
                         var delta = AutoAdjustRen(wav, (s + options.PreUtterance) / 1000d,
-                            options.SearchRangeSeconds);
+                            options.SearchRangeSeconds, options.AutoAdjustRenVLowDb);
                         s = OtoMath.Cut3(s + (delta * 1000));
                     }
                 }
@@ -136,6 +142,14 @@ public static class GenParamGenerator
                     OtoValue.FromValue(options.RightBlank),
                     OtoValue.FromValue(options.PreUtterance),
                     OtoValue.FromValue(options.Overlap));
+
+                // 旧版 doGenParam 在登记前调用 setSto0（proc-setParam.tcl:3652）：
+                // 只改这一行的原始参数，S 时间轴（用于下一 mora）保持原样。
+                if (options.ClampStartToZero)
+                {
+                    ClampStartToZero(entry);
+                }
+
                 result.Add(entry);
                 s = OtoMath.Cut3(s + beatMs);
             }
@@ -144,36 +158,133 @@ public static class GenParamGenerator
         return result;
     }
 
-    /// <summary>旧版 autoAdjustRen：在 P±range 内找无声→有声跳变，返回 Pnew-Porg（秒）。</summary>
-    private static double AutoAdjustRen(WavData wav, double pSeconds, double rangeSeconds)
+    /// <summary>
+    /// 旧版 <c>setSto0</c>（proc-setParam.tcl:3480）：S &lt; 0 时把 S 夹到 0，
+    /// 同时调整这一行的相对参数，让发声区间/右边界在绝对时间上不动
+    /// （E 减 S、C/P 加 S、O 加 S 且下限 0）。
+    /// </summary>
+    /// <returns>是否真的做了修正。</returns>
+    public static bool ClampStartToZero(OtoEntry entry)
     {
-        var low = Math.Max(pSeconds - rangeSeconds, 0);
-        var high = Math.Min(pSeconds + rangeSeconds, wav.DurationSeconds);
+        ArgumentNullException.ThrowIfNull(entry);
+        var s = entry.S.Value;
+        if (s >= 0)
+        {
+            return false;
+        }
+
+        entry.E = OtoValue.FromValue(OtoMath.Cut3(entry.E.Value - s));
+        entry.C = OtoValue.FromValue(OtoMath.Cut3(entry.C.Value + s));
+        entry.P = OtoValue.FromValue(OtoMath.Cut3(entry.P.Value + s));
+        var o = OtoMath.Cut3(entry.O.Value + s);
+        entry.O = OtoValue.FromValue(o < 0 ? 0 : o);
+        entry.S = OtoValue.FromValue(0);
+        return true;
+    }
+
+    /// <summary>
+    /// 旧版 autoAdjustRen（proc-setParam.tcl:3344）：在 P±range 内找无声→有声跳变作为先行发声候选，
+    /// 再按功率曲线找“从阈值下方向上穿过、且穿之前凹陷最深”的位置作为最终 P。
+    /// 返回 Pnew-Porg（秒）。
+    /// </summary>
+    public static double AutoAdjustRen(WavData wav, double pSeconds, double rangeSeconds, double vLowDb = 5)
+    {
+        ArgumentNullException.ThrowIfNull(wav);
+        var range = Math.Max(rangeSeconds, 0);
+        var low = Math.Max(pSeconds - range, 0);
+        var high = Math.Min(pSeconds + range, wav.DurationSeconds);
         if (high <= low)
         {
             return 0;
         }
 
-        var startSample = (int)Math.Round(low * wav.SampleRate);
-        var endSample = (int)Math.Round(high * wav.SampleRate);
-        var frame = 0.01;
-        var f0 = PitchRenderer.EstimateF0Series(wav, frame, 0.02);
-        var startFrame = (int)Math.Floor(low / frame);
-        var endFrame = Math.Min((int)Math.Ceiling(high / frame), f0.Length - 1);
+        const double f0Frame = 0.01;
+        var f0 = PitchRenderer.EstimateF0Series(wav, f0Frame, 0.02);
+        if (f0.Length == 0)
+        {
+            return 0;
+        }
+
+        var startFrame = Math.Max((int)Math.Floor(low / f0Frame), 0);
+        var endFrame = Math.Min((int)Math.Ceiling(high / f0Frame), f0.Length - 1);
         var previous = 1.0;
-        for (var i = Math.Max(startFrame, 0); i <= endFrame; i++)
+        var pNew = pSeconds;
+        var searchStart = low;
+        for (var i = startFrame; i <= endFrame; i++)
         {
             if (previous <= 0 && f0[i] > 0)
             {
-                var pNew = (i * frame);
-                return pNew - pSeconds;
+                pNew = i * f0Frame;
+
+                // F0 的窗口向后覆盖 20ms，命中帧可能落在真正有声起点之前一个帧长；
+                // 功率窗只有 10ms，若直接从命中帧起算会先看到一帧纯静音（-200dB），
+                // 它会被误当成“最深的凹陷”。这里后移一个 F0 帧长再算功率。
+                searchStart = Math.Min(pNew + f0Frame, high);
+                break;
             }
 
             previous = f0[i];
         }
 
-        _ = startSample;
-        _ = endSample;
-        return 0;
+        // 第二段：从有声起点到 P+range 之间重算功率，按平均功率 - vLow 找最深的凹陷后向上穿越点。
+        const double powerFrame = 0.02;
+        var power = PowerAnalyzer.Compute(
+            wav,
+            new PowerOptions { FrameSeconds = powerFrame },
+            searchStart,
+            high);
+        if (power.Length == 0)
+        {
+            return pNew - pSeconds;
+        }
+
+        var count = Math.Min(30, power.Length);
+        var sum = 0d;
+        for (var i = 0; i < count; i++)
+        {
+            sum += power[i];
+        }
+
+        var threshold = (sum / count) - Math.Max(vLowDb, 0);
+        var dip = FindPowerDip(power, threshold);
+        if (dip >= 0)
+        {
+            pNew = searchStart + (dip * powerFrame);
+        }
+
+        return pNew - pSeconds;
+    }
+
+    /// <summary>
+    /// 旧版 autoAdjustRen 的凹陷搜索（proc-setParam.tcl:3435）：
+    /// 找功率从阈值下方**向上穿越**的帧，若有多处则取穿越前凹陷最深的那处。
+    /// 返回帧号，找不到返回 -1。
+    /// </summary>
+    public static int FindPowerDip(IReadOnlyList<double> power, double threshold)
+    {
+        ArgumentNullException.ThrowIfNull(power);
+        var previous = threshold;
+        var deepest = double.MaxValue;
+        var dipMin = double.MaxValue;
+        var best = -1;
+        for (var i = 0; i < power.Count; i++)
+        {
+            var now = power[i];
+            if (now < dipMin)
+            {
+                dipMin = now;
+            }
+
+            if (previous < threshold && now >= threshold && dipMin < deepest)
+            {
+                best = i;
+                deepest = dipMin;
+                dipMin = double.MaxValue;
+            }
+
+            previous = now;
+        }
+
+        return best;
     }
 }

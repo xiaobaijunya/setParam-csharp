@@ -133,19 +133,19 @@ public class ParamConstraintsTests
     }
 
     [Fact]
-    public void MoveS_NegativeE_KeepsAbsoluteE_ButChangesStoredValue()
+    public void MoveS_NegativeNotation_KeepsRelativeRightBlank()
     {
-        // 用户报告 1：右线为负数时移动左线，右线的数值没有改变。
-        // 负 E 只是“相对 S 的写法”，绝对右边界必须留在原地；写回 oto 时 E = S - Eabs 会变。
+        // 用户实测：`a,400,...,-150,...`（负记法）拖动左线后右空白变成正数。
+        // 负记法的 E 是“相对 S 的右空白”，拖 S 时右边界必须跟着 S 平移，写回值保持 -200ms。
         var values = Values with { E = 0.30, EIsRelativeToS = true };
         var result = ParamConstraints.Apply(
             values, ParamKind.S, 0.20,
             new ParamConstraintOptions { SoundLength = 1.0, PushOthers = true, MoveSMovesOthers = false });
 
-        Assert.Equal(0.30, result.E, 10);
+        Assert.Equal(0.40, result.E, 10);
         Assert.True(result.EIsRelativeToS);
-        Assert.Equal(-200, (values.S - values.E) * 1000, 10); // 原数值：E = S - Eabs
-        Assert.Equal(-100, (result.S - result.E) * 1000, 10); // 新数值应随 S 改变
+        Assert.Equal(-200, (values.S - values.E) * 1000, 10); // 拖动前：S - Eabs
+        Assert.Equal(-200, (result.S - result.E) * 1000, 10); // 拖动后：相对长度不变
     }
 
     [Fact]
@@ -162,16 +162,17 @@ public class ParamConstraintsTests
     }
 
     [Fact]
-    public void MoveS_PushOthers_PushesE_WhenSPassesIt()
+    public void MoveS_PositiveNotation_PushesE_WhenSPassesIt()
     {
-        // blankBroom=true：S 向右越过 E 时，把 E 推到 S（而不是被截断或 E 不动）。
-        var row = new ParamValues(S: 0.10, O: 0.10, P: 0.10, C: 0.10, E: 0.30, EIsRelativeToS: true);
+        // blankBroom=true 且正记法（E=距末尾）时：S 向右越过 E 时，把 E 推到 S。
+        var row = new ParamValues(S: 0.10, O: 0.10, P: 0.10, C: 0.10, E: 0.30, EIsRelativeToS: false);
         var result = ParamConstraints.Apply(
             row, ParamKind.S, 0.50,
             new ParamConstraintOptions { SoundLength = 1.0, PushOthers = true, MoveSMovesOthers = false });
 
         Assert.Equal(0.50, result.S, 10);
         Assert.Equal(0.50, result.E, 10);
+        Assert.False(result.EIsRelativeToS);
     }
 
     [Fact]
@@ -179,7 +180,7 @@ public class ParamConstraintsTests
     {
         // 旧版 blankBroom=false 分支直接对 C/E/P/O 逐个取 min，不按旧 S 过滤；
         // 因此原本在旧 S 左侧的参数也会挡住 S（旧断言 0.30 固化了“忽略左侧参数”的错误过滤）。
-        var row = new ParamValues(S: 0.10, O: 0.05, P: 0.05, C: 0.05, E: 0.30, EIsRelativeToS: true);
+        var row = new ParamValues(S: 0.10, O: 0.05, P: 0.05, C: 0.05, E: 0.30, EIsRelativeToS: false);
         var result = ParamConstraints.Apply(
             row, ParamKind.S, 0.50,
             new ParamConstraintOptions { SoundLength = 1.0, PushOthers = false, MoveSMovesOthers = false });
@@ -298,5 +299,141 @@ public class ParamConstraintsTests
     {
         Assert.Equal(0.125, ParamConstraints.RoundMilliseconds(0.1245), 10);
         Assert.Equal(-0.125, ParamConstraints.RoundMilliseconds(-0.1245), 10);
+    }
+
+    // ---- 负记法（EIsRelativeToS = true）拖动 S：右边界跟 S 平移，相对长度不变 ----
+
+    [Fact]
+    public void MoveS_NegativeNotation_PassesOldE_WithBlankBroom_Keeps150msBlank()
+    {
+        // 用户实测的 test.wav=a,400,...,-150,...：S=0.400，绝对右边界=0.550，
+        // 把 S 拖到 0.577（越过原右边界）后，右空白必须仍是 150ms（Eabs=0.727）。
+        var row = new ParamValues(S: 0.400, O: 0.400, P: 0.400, C: 0.400, E: 0.550, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.577,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = true, MoveSMovesOthers = false });
+
+        Assert.Equal(0.577, result.S, 10);
+        Assert.Equal(0.727, result.E, 10);
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10);
+        Assert.True(result.EIsRelativeToS);
+    }
+
+    [Fact]
+    public void MoveS_NegativeNotation_PassesOldE_WithoutBlankBroom_IsNotBlockedByE()
+    {
+        // blankBroom=false 时 S 只被 O/P/C 挡；负记法的 E 永远在 S 右侧，不能反过来挡住 S。
+        var row = new ParamValues(S: 0.400, O: 0.600, P: 0.600, C: 0.600, E: 0.550, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.577,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = false, MoveSMovesOthers = false });
+
+        Assert.Equal(0.577, result.S, 10);
+        Assert.Equal(0.727, result.E, 10);
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10);
+    }
+
+    [Fact]
+    public void MoveS_NegativeNotation_IntegerMilliseconds_KeepsBlankAfterRounding()
+    {
+        var row = new ParamValues(S: 0.400, O: 0.400, P: 0.400, C: 0.400, E: 0.550, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.5776,
+            new ParamConstraintOptions
+            {
+                SoundLength = 1.5,
+                PushOthers = true,
+                MoveSMovesOthers = false,
+                IntegerMilliseconds = true,
+            });
+
+        Assert.Equal(0.578, result.S, 10);
+        Assert.Equal(0.728, result.E, 10);
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10);
+    }
+
+    [Fact]
+    public void MoveS_NegativeNotation_RepairsCorruptE_ThatIsLeftOfS()
+    {
+        // 损坏数据（E 在 S 左边）也不能让 eAbs < S：移动后至少夹到 S，写回 E=0 而不是正数。
+        var row = new ParamValues(S: 0.400, O: 0.300, P: 0.300, C: 0.300, E: 0.300, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.450,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = true, MoveSMovesOthers = false });
+
+        Assert.Equal(0.450, result.S, 10);
+        Assert.Equal(0.450, result.E, 10);
+        Assert.Equal(0, (result.S - result.E) * 1000, 10);
+    }
+
+    [Fact]
+    public void MoveE_NegativeNotation_NeverPlacesEBeforeS()
+    {
+        // 拖右线到 S 左边时，blankBroom=true 把 S 推到 E（结果 E==S），写回 E=0，不会翻成正记法。
+        var row = new ParamValues(S: 0.400, O: 0.400, P: 0.400, C: 0.400, E: 0.550, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.E, 0.200,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = true });
+
+        Assert.Equal(0.200, result.E, 10);
+        Assert.Equal(0.200, result.S, 10);
+        Assert.Equal(0, (result.S - result.E) * 1000, 10);
+        Assert.True(result.EIsRelativeToS);
+    }
+
+    // ---- 正记法（E = 距文件末尾）：右边界不跟 S 走 ----
+
+    [Fact]
+    public void MoveS_PositiveNotation_SPassesE_PushesEToS()
+    {
+        var row = new ParamValues(S: 0.400, O: 0.400, P: 0.400, C: 0.400, E: 0.550);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.577,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = true, MoveSMovesOthers = false });
+
+        Assert.Equal(0.577, result.S, 10);
+        Assert.Equal(0.577, result.E, 10); // E 被推到 S，绝对右边界不留在 0.550
+        Assert.False(result.EIsRelativeToS);
+    }
+
+    [Fact]
+    public void MoveS_PositiveNotation_WithoutBlankBroom_IsBlockedByE()
+    {
+        var row = new ParamValues(S: 0.400, O: 0.600, P: 0.600, C: 0.600, E: 0.550);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.577,
+            new ParamConstraintOptions { SoundLength = 1.5, PushOthers = false, MoveSMovesOthers = false });
+
+        Assert.Equal(0.550, result.S, 10);
+        Assert.Equal(0.550, result.E, 10);
+    }
+
+    // ---- MoveP + setP=0：负记法下 S 平移时 E 也必须跟着平移 ----
+
+    [Fact]
+    public void MoveP_WithMovePMovesOthers_NegativeNotation_MovesEWithS()
+    {
+        var row = new ParamValues(S: 0.400, O: 0.450, P: 0.500, C: 0.600, E: 0.550, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.P, 0.600,
+            new ParamConstraintOptions { SoundLength = 1.5, MovePMovesOthers = true });
+
+        Assert.Equal(0.500, result.S, 10);
+        Assert.Equal(0.650, result.E, 10);
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10);
+    }
+
+    [Fact]
+    public void MoveP_WithMovePMovesOthers_NegativeNotation_ClampsAtFileStart()
+    {
+        // S 被夹在 0 时，E 也只能跟着实际位移走（相对长度仍然保持 150ms）。
+        var row = new ParamValues(S: 0.100, O: 0.120, P: 0.200, C: 0.300, E: 0.250, EIsRelativeToS: true);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.P, 0.000,
+            new ParamConstraintOptions { SoundLength = 1.5, MovePMovesOthers = true });
+
+        Assert.Equal(0.000, result.S, 10);
+        Assert.Equal(0.150, result.E, 10);
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10);
     }
 }
