@@ -273,3 +273,29 @@ dotnet test  SetParam.Core.Tests -c Release  -> 175 passed / 0 failed（原 134 
 - **F10 端到端**：本机没有配置 resampler 引擎，只验证了「未配置时明确提示」与代码路径（参数为毫秒、管道异步读、超时 Kill）。要完全验证需在 `Test Synthesis Settings` 里指定真实 `resample.exe`。
 - **F8 听感**：无音频回采，只验证了混音数据构造（`UttTimingMixer`）与状态栏提示。
 - BUG-15（保存初始化文件不弹保存框）、BUG-20（F8 多行）、§3 的已知限制均未改。
+- BUG-15（保存初始化文件不弹保存框）、BUG-20（F8 多行）、§3 的已知限制均未改。
+
+---
+
+## 6. 发布后验证（v1.1.1 → v1.1.2）
+
+### 6.1 v1.1.1 的实机验证
+
+- Actions run #4（tag `v1.1.1`）build / test / publish / package / release 全部 success。
+- 下载 `setParam-csharp-win-x64.zip`（42.5 MB）验证内容：`setParam.exe` + `tools/{frame,mfcc,modifyPre,wavdump,window}.exe` 齐全，共 6 个文件；`sha256 = 25B531E0760494EFF585391AB7398FCE2727F80819239D2C085DA5C9B7ACF4C6`。
+- 解压启动：能打开主窗口并载入 `oto.ini`。
+
+### 6.2 由此发现的最后一个 bug（已修，v1.1.2）
+
+#### BUG-40 [P0] `%LOCALAPPDATA%\setParam` 不可写时启动即崩溃
+- 现象：发布的单文件 exe 弹出「应用程序发生异常 未知的软件异常 (0xe0434352)」并退出。
+- 栈：`SettingsStore.Save` → `MainWindow.RememberRecent` → `MainWindow.LoadVoicebank` → `OnAfterFirstRender`
+  `System.UnauthorizedAccessException: Access to the path '...\setParam\settings.json.tmp' is denied.`
+- 根因：`SettingsStore.Save` 直接 `File.WriteAllText`/`File.Move`，不捕获任何异常；启动路径（记住最近目录）没有任何保护。目录只读、磁盘满、杀软锁住临时文件时都会走到这里。
+- 修复：新增 `SettingsStore.TrySave`，捕获 `IOException/UnauthorizedAccessException/NotSupportedException/SecurityException` 并清理 `.tmp`；`Save` 转发到它，不再抛。主窗口与 Advanced Settings 改为检查返回值并提示「设置无法保存」。新增 3 个回归测试。
+- 复测：同样在 `%LOCALAPPDATA%\setParam` 不可写的环境下启动修复后的单文件包，不再崩溃，主窗口正常打开。
+
+### 6.3 v1.1.2
+
+- `dotnet build` 0 warning / 0 error；`dotnet test` **178** passed。
+- tag `v1.1.2` 触发的 Actions 与 Release 资产验证记录见提交说明与下方结论。
