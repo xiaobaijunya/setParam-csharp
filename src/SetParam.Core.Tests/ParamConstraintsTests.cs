@@ -204,7 +204,7 @@ public class ParamConstraintsTests
     [Fact]
     public void MoveP_WithMovePMovesOthers_KeepsRelativePositions()
     {
-        // 旧版 setP=0：P 与 S/O/C 的相对位置不变（整块平移），E 是绝对右边界不动。
+        // 旧版 setP=0：整块平移（含右边界 E），相对位置关系不变。
         var result = ParamConstraints.Apply(
             Values, ParamKind.P, 0.20,
             new ParamConstraintOptions { SoundLength = 1.0, MovePMovesOthers = true });
@@ -213,7 +213,7 @@ public class ParamConstraintsTests
         Assert.Equal(0.17, result.O, 10);
         Assert.Equal(0.20, result.P, 10);
         Assert.Equal(0.25, result.C, 10);
-        Assert.Equal(0.30, result.E, 10);
+        Assert.Equal(0.35, result.E, 10);   // E 跟着整块走（用户实测要求）
     }
 
     [Fact]
@@ -410,17 +410,19 @@ public class ParamConstraintsTests
     // ---- MoveP + setP=0：负记法下 S 平移时 E 也必须跟着平移 ----
 
     [Fact]
-    public void MoveP_WithMovePMovesOthers_NegativeNotation_KeepsAbsoluteEdge()
+    public void MoveP_WithMovePMovesOthers_NegativeNotation_MovesWholeBlockIncludingE()
     {
-        // P 拖动让 S 平移，但绝对右边界不动（与正记法一致），负记法数值随之变小。
+        // 用户实测：勾选「其他参数也一起移动，保持相对位置关系」拖先行发声时右线不跟随。
+        // 旧版 setP=0 是整块平移，右边界 E 也要跟着走；负记法下写回数值保持不变。
         var row = new ParamValues(S: 0.400, O: 0.450, P: 0.500, C: 0.600, E: 0.550, EIsRelativeToS: true);
         var result = ParamConstraints.Apply(
             row, ParamKind.P, 0.600,
             new ParamConstraintOptions { SoundLength = 1.5, MovePMovesOthers = true });
 
         Assert.Equal(0.500, result.S, 10);
-        Assert.Equal(0.550, result.E, 10);
-        Assert.Equal(-50, (result.S - result.E) * 1000, 10);
+        Assert.Equal(0.650, result.E, 10);   // 右边界跟着整块走
+        Assert.Equal(-150, (result.S - result.E) * 1000, 10); // 相对长度不变
+        Assert.True(result.EIsRelativeToS);
     }
 
     [Fact]

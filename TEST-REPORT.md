@@ -425,3 +425,25 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
 | 拖后 | **502** | **-48**（数值随 S 变小） | **0.550s（不动）** |
 
 截图 `docs/screenshots/fix-e-notation-v116.png`。
+
+---
+
+## 11. v1.1.7：勾选「其他参数也一起移动」时右线不跟随
+
+用户截图反馈：`Options → 鼠标、键盘操作设置 → 用鼠标移动先行发声时` 选「其他参数也一起移动，保持相对位置关系」后，拖动先行发声，**画布上的右线（R）不动**。
+
+根因：`ParamConstraints.MoveP` 的 `MovePMovesOthers` 分支只平移 S/O/P/C，E（绝对右边界）仅在越界时移动。而旧版 `setP=0` 是**整块平移**（`source_proc-setParam.tcl:8442`：S += diff，且 E -= diff）。
+
+修复：
+- `MoveP(MovePMovesOthers)` 改为整块平移：S/O/P/C/E 全部 +diff，并按 `[0, length]`（O 另有负下界）夹住整块。
+- 负记法下 E 是相对 S 的量，整块平移后写回数值不变；正记法下数值按 `-diff` 变化 —— 两种记法右线都会跟着走。
+
+实机复测（`a,400,850,-150,650,90`，勾选该项后拖先行发声 +79ms）：
+
+| | 左空白 | 先行发声 | 右空白 | R 线 |
+| --- | --- | --- | --- | --- |
+| 拖前 | 400 | 650 | -150 | 0.550s |
+| 拖后 | **479** | 650 | -150 | **0.629s（跟着走）** |
+
+截图 `docs/screenshots/fix-e-p-block-moves-E.png`。
+单测：`MoveP_WithMovePMovesOthers_KeepsRelativePositions`、`..._NegativeNotation_MovesWholeBlockIncludingE`、`..._ClampsWholeBlockAtFileStart` 共 3 例按"整块含 E"语义重写，271 全绿。

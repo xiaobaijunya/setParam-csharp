@@ -276,29 +276,25 @@ public static class ParamConstraints
     {
         if (options.MovePMovesOthers)
         {
+            // 旧版 setP=0（source_proc-setParam.tcl:8442）：」其他参数也一起移动，保持相对位置关系」
+            // 整块平移 —— 右边界 E 也必须跟着 P 走（用户实测：不跟随时右线不移动）。
+            // 负记法下 E 是相对 S 的量，整块平移后写回数值不变；正记法下数值按 -(diff) 变化。
             var diff = newP - v.P;
-            // 旧版 setP=0（source_proc-setParam.tcl:8442）：P 与 S/O/C 的相对位置保持不变，
-            // 即 S/O/P/C 一起平移，E（绝对右边界）通常不动，仅当 S/E 越界时整块一起被夹住。
-            var eMoves = false;
-            if (diff > 0 && v.E + diff > length)
-            {
-                diff = length - v.E;
-                eMoves = true;
-            }
+            var lowest = Math.Min(v.S, Math.Min(v.P, Math.Min(v.C, v.E)));
+            var highest = Math.Max(v.E, Math.Max(v.P, Math.Max(v.C, v.O)));
+            var oFloorBlock = options.AllowNegativeO ? -length : 0d;
 
-            if (v.S + diff < 0)
-            {
-                diff = -v.S;
-                eMoves = true;
-            }
+            // 整块必须留在 [0, length] 内；O 另有负下界。
+            var minDiff = Math.Max(-lowest, oFloorBlock - v.O);
+            var maxDiff = length - highest;
+            diff = Math.Clamp(diff, minDiff, maxDiff);
 
-            var oFloor = options.AllowNegativeO ? -length : 0d;
             return new ParamValues(
                 Math.Clamp(v.S + diff, 0, length),
-                Math.Clamp(v.O + diff, oFloor, length),
+                Math.Clamp(v.O + diff, oFloorBlock, length),
                 Math.Clamp(v.P + diff, 0, length),
                 Math.Clamp(v.C + diff, 0, length),
-                eMoves ? Math.Clamp(v.E + diff, 0, length) : v.E,
+                Math.Clamp(v.E + diff, 0, length),
                 v.EIsRelativeToS);
         }
 
