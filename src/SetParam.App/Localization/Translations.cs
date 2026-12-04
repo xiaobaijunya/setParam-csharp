@@ -423,6 +423,13 @@ internal static class Translations
             ["msec"] = new("ミリ秒", "毫秒"),
             ["Pre-utterance"] = new("先行発声", "先行发声"),
             ["estimate-ovlPattern.txt was not found."] = new("estimate-ovlPattern.txt が見つかりません。", "未找到 estimate-ovlPattern.txt。"),
+            ["F9 cuts the wav files between the left and right blanks.\nThis rewrites the wav files and cannot be undone. Continue?"] = new("F9は左右ブランクの間だけを残してwavを切り出します。\nwavファイルを書き換え、元に戻せません。続行しますか？", "F9 会裁掉左右空白之外的 wav 部分。\n这会改写 wav 文件且无法撤销，是否继续？"),
+            ["no wav files were cut."] = new("切り出すwavはありませんでした。", "没有可裁切的 wav。"),
+            ["cut {0} wav file(s). {1} skipped."] = new("{0} 個のwavを切り出しました。{1} 個スキップ。", "已裁切 {0} 个 wav，跳过 {1} 个。"),
+            ["Synthesis engine is not configured."] = new("合成エンジンが設定されていません。", "未配置合成引擎。"),
+            ["synthesis failed."] = new("合成に失敗しました。", "合成失败。"),
+            ["synthesis failed: {0}"] = new("合成に失敗しました: {0}", "合成失败：{0}"),
+            ["playing synthesized voice..."] = new("合成音声を再生中...", "正在播放合成音…"),
         };
         return entries;
     }

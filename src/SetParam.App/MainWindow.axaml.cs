@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private bool _dirty;
     private bool _suppressSelection;
     private string _autoFocus = "P";
+    private bool _cutBlankEnabled;
     private string _keyword = string.Empty;
     private int _searchDirection = 1;
     private string _searchMatch = "full";
@@ -295,7 +296,8 @@ public partial class MainWindow : Window
             value => Canvas.AllowNegativeO = value));
         mouse.Items.Add(CheckItem("Unconstrained editing of right and left blank", Canvas.BlankBroom,
             value => Canvas.BlankBroom = value));
-        mouse.Items.Add(CheckItem("F9 crops the region between the right and left blanks.", false, _ => { }));
+        mouse.Items.Add(CheckItem("F9 crops the region between the right and left blanks.", _cutBlankEnabled,
+            async value => await ToggleCutBlank(value)));
         mouse.Items.Add(CheckItem("Utterance Timing Adjustment Mode", Canvas.TimingAdjustMode, value =>
         {
             Canvas.TimingAdjustMode = value;
@@ -1486,6 +1488,115 @@ public partial class MainWindow : Window
 
     private static int ParseInt(string? text)
         => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;
+
+    private async Task ToggleCutBlank(bool value)
+    {
+        if (value)
+        {
+            var ok = await TkMessageBox.ShowAsync(this,
+                T("F9 cuts the wav files between the left and right blanks.\nThis rewrites the wav files and cannot be undone. Continue?"),
+                T("Confirmed"), "Yes");
+            if (!ok)
+            {
+                BuildMenu();
+                return;
+            }
+        }
+
+        _cutBlankEnabled = value;
+    }
+
+    /// <summary>旧版 F9 cutBlank：把每行 S..E 之外的部分裁掉，并把 S 归 0。</summary>
+    private void CutBlank()
+    {
+        if (!_cutBlankEnabled || _currentSet is null)
+        {
+            return;
+        }
+
+        var rows = ParamTable.GetSelectedCells()
+            .Select(cell => cell.Row)
+            .Distinct()
+            .Where(row => row >= 0 && row < _currentSet.File.Entries.Count)
+            .ToList();
+        if (rows.Count == 0)
+        {
+            rows.Add(ParamTable.SelectedRow);
+        }
+
+        var changed = 0;
+        var errors = 0;
+        var lengths = new Dictionary<string, double?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            var entry = _currentSet.File.Entries[row];
+            var length = WavLengthFor(entry, lengths);
+            if (length is null)
+            {
+                errors++;
+                continue;
+            }
+
+            var s = entry.S.Value / 1000d;
+            var e = entry.E.Value >= 0
+                ? length.Value - (entry.E.Value / 1000d)
+                : s + (entry.E.Value / -1000d);
+            if (s <= 0 && entry.E.Value == 0)
+            {
+                continue;
+            }
+
+            var path = Path.Combine(_currentSet.Directory, entry.FileName);
+            try
+            {
+                var wav = WavDecoder.Read(path);
+                var start = Math.Clamp((int)Math.Round(s * wav.SampleRate), 0, Math.Max(wav.FrameCount - 1, 0));
+                var end = Math.Clamp((int)Math.Round(e * wav.SampleRate), start + 1, wav.FrameCount);
+                if (end <= start)
+                {
+                    continue;
+                }
+
+                var trimmed = AudioTools.Trim(wav, start, end);
+                var temp = path + ".setparam-tmp";
+                WavWriter.Write(trimmed, temp);
+                File.Move(temp, path, true);
+
+                entry.S = OtoValue.FromValue(0);
+                entry.E = OtoValue.FromValue(SetEValue()
+                    ? 0
+                    : -OtoMath.Cut3(trimmed.DurationSeconds * 1000d));
+                changed++;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                errors++;
+                SetStatus(T("trim failed: {0}: {1}", entry.FileName, ex.Message));
+            }
+        }
+
+        if (changed == 0)
+        {
+            SetStatus(T("no wav files were cut."));
+            return;
+        }
+
+        // 旧版 cutBlank 会 clearUndo：wav 已被改写，不能再靠参数撤销恢复。
+        _undo.Clear();
+        _redo.Clear();
+        UpdateUndoMenu();
+        ParamTable.Refresh();
+        if (_currentEntry is not null)
+        {
+            Canvas.SetEntry(_currentEntry);
+            Canvas.RefreshEntry();
+        }
+
+        SetDirty(true);
+        SetStatus(T("cut {0} wav file(s). {1} skipped.", changed, errors));
+    }
+
+    private bool SetEValue() => Canvas.SetE;
 
     private async void OpenCutWav()
     {
@@ -2876,6 +2987,96 @@ public partial class MainWindow : Window
         SetStatus(T("playing S-E..."));
     }
 
+    private void PlaySyn()
+    {
+        if (AudioPlayback.IsPlaying)
+        {
+            AudioPlayback.Stop();
+            SetStatus(T("stopped"));
+            return;
+        }
+
+        if (_currentSet is null || Canvas.GetParamTimes() is not { } times)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_synEngine) || !File.Exists(_synEngine))
+        {
+            _ = TkMessageBox.ShowAsync(this, T("Synthesis engine is not configured."), T("Warning"));
+            return;
+        }
+
+        var entry = _currentEntry;
+        if (entry is null)
+        {
+            return;
+        }
+
+        var input = Path.Combine(_currentSet.Directory, entry.FileName);
+        if (!File.Exists(input))
+        {
+            SetStatus(T("wav file not found: {0}", entry.FileName));
+            return;
+        }
+
+        var output = Path.Combine(Path.GetTempPath(), $"setParam-syn-{Guid.NewGuid():N}.wav");
+        var start = new System.Diagnostics.ProcessStartInfo(_synEngine)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in new[]
+                 {
+                     input,
+                     output,
+                     $"{_synTone}{_synOctave}",
+                     _synCSpeed,
+                     _synFlag,
+                     (entry.S.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
+                     _synLength,
+                     (entry.C.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
+                     (entry.E.Value / 1000d).ToString("0.######", CultureInfo.InvariantCulture),
+                     _synVolume,
+                     _synMod,
+                 })
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null)
+            {
+                return;
+            }
+
+            process.WaitForExit(120000);
+            if (!File.Exists(output))
+            {
+                SetStatus(T("synthesis failed."));
+                return;
+            }
+
+            AudioPlayback.Play(WavDecoder.Read(output));
+            SetStatus(T("playing synthesized voice..."));
+            try
+            {
+                File.Delete(output);
+            }
+            catch (IOException)
+            {
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            SetStatus(T("synthesis failed: {0}", ex.Message));
+        }
+    }
+
     private void PlayUttTiming()
     {
         if (Canvas.Wav is not { } wav || Canvas.GetParamTimes() is not { } times)
@@ -3108,6 +3309,14 @@ public partial class MainWindow : Window
                 return;
             case Key.F8:
                 PlayUttTiming();
+                e.Handled = true;
+                return;
+            case Key.F9:
+                CutBlank();
+                e.Handled = true;
+                return;
+            case Key.F10:
+                PlaySyn();
                 e.Handled = true;
                 return;
             case Key.F6:
