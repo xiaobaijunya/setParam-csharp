@@ -328,3 +328,59 @@ dotnet test  SetParam.Core.Tests -c Release  -> 175 passed / 0 failed（原 134 
 - 修复：中文改为 `显示能量（功率）`、`显示音高（F0）`；日文改为 `エネルギー（パワー）を表示`、`音高（F0）を表示`。
   英文保持旧版原文 `Show Power` / `Show F0`。
 - 证据：`docs/screenshots/fix-e-show-menu.png`（改后菜单），以及 `fix-e-show-spectrum.png`（勾选"显示频谱"后频谱面板出现）。
+
+---
+
+## 8. 第二轮用户反馈（v1.1.4）：补齐旧版交互
+
+按旧版 Tcl 逐 proc 审计（203 个 proc + 全部 bind）后，分批实现。核心修复：
+
+### 8.1 右空白在拖动左线时被毁（BUG-41 的深层原因）
+- 实测：`test.wav=a,400,850,-150,650,90`，拖 S 0.400→0.577s（越过原右边界 0.550s）：右空白被写成 `+27`，下一帧按正记法读回成 `1.498s`，最终落成 `-923`，右边界跳到文件末尾。
+- 根因两层：① `WriteValues` 用全局 `SetE` 而不是条目记法；② 负记法是"相对 S 的长度"，`MoveWholeS` 却按"绝对右边界不动"处理，S 越过后差值为正。
+- 修复：`RightBlankNotation.EncodeWrite`（正/负记法 + 整数毫秒 + 负记法结果夹到 0）、`ParamConstraints` 在 `EIsRelativeToS` 时让 E 随 S 平移（相对长度不变）、`ParamCanvas` 在按下时**锁定**本次操作的记法、`ReadValues` 也按锁定记法解释。
+- 复测：拖 S 到 577 后 `右空白 = -150`、R 线随 S 移到 0.727s（截图 `fix-e-notation-after2.png`）。
+
+### 8.2 缩放后频谱/能量不跟随（BUG-42）
+- `Render` 把整段频谱位图无条件铺满 plot、`DrawPower` 按"点数/宽度"均分，二者都不看 `_scrollSeconds`/pps。
+- 修复：频谱按可见区间取源矩形再绘制；能量按 `PowerFrameSeconds` 换算索引范围并用 pps 映射 x。实测放大后两者与波形/F0 同步（`fix-e-zoom-panels.png`）。
+
+### 8.3 切换 wav 丢缩放（BUG-43）
+- `LoadWav` 无条件 `_fixedPps=null`。改为：保留 pps；可见长度 ≥ 新 wav → 自适应整幅，否则保持缩放并把滚动夹到边界；缩放下限 = 整幅、上限 = 旧版 48000px；换 wav 时清频谱缓存。
+
+### 8.4 参数自动聚焦（BUG-44）
+- 之前只切表格列，不滚动画布，也不持久化。修复：`autofocus.txt` 持久化、F6/F7/↑↓、表格点选、切换音阶后都执行"选列 + 把该参数线滚动到视口居中"。实测 F6 后第 2 行 P 线居中（`fix-e-autofocus.png`）。
+
+### 8.5 F10 合成（BUG-45）
+- 真正的失败原因：`ProcessStartInfo` 没设 `WorkingDirectory`，resampler 在"当前目录"读写 `<wav>.frq` 缓存，cwd 不是声库目录时**直接 0xC0000005 崩溃**（实测：cwd=程序目录 → exit -1073741819；cwd=声库目录 → 正常出 wav 并生成 `test_wav.frq`）。
+- 修复：`WorkingDirectory = _currentSet.Directory`。实测按 F10 → 合成 → 播放，再按 F10 → "已停止"。
+- 另：SynTest 设置持久化到 `syntest.json`（引擎路径等）、默认探测 `E:\UTAU\resampler.exe`、数值空/非法回退旧版默认。
+
+### 8.6 其它按旧版补齐的功能
+| 功能 | 旧版位置 | 实现 |
+| --- | --- | --- |
+| Shift+P（setP=0 时拖 P 整块平移） | `setParam:8443` | `ParamCanvas` 传 `MovePMovesOthers` |
+| 中键点参数线播 S..该线 | bind `Button-2` | `PlayFromSTo` |
+| 滚轮：换行 / Alt 换 wav / Shift 横滚 / Ctrl 缩放 / Ctrl+Shift 面板高度 | `setParam.tcl` bind | `OnPointerWheelChanged` + `RowStepRequested`/`FileStepRequested` |
+| 波形右键菜单（显示开关、缩放档、播放 S–E） | `PopUpMenu:8776` | `ContextMenu` |
+| F1–F5 按鼠标位置设 S/O/P/C/E | bind `F1..F5` | `SetParamAtInterceptor` |
+| Alt+F1/Alt+F3 同 wav 多行联动 | `_changeOtherS:8643` | `ShiftOtherRowsOfSameFile` |
+| Alt+F6/F7、Ctrl+F6/F7、Alt+↑/↓ 换 wav/换行 | bind | 已接线 |
+| `c` 重读波形、Ctrl+Alt+P 播放 S–E | bind | 已接线 |
+| 合并 oto 同 fid+alias 覆盖 | `mergeParamFile:6693` | `MergeOto` |
+| KANA 排序按旧版分词键 | `sortByVowel:1027` | `KanaSortKey` |
+| 启动恢复上次声库 | `choosesaveDir:938` | `OnAfterFirstRender` |
+| 缩放档 x1000/x5000/x10000、上限 48000px | `zoomX:4355` | `ZoomToFactor` |
+| F11/F12 1.5 倍 + 鼠标为锚点 | bind | `ZoomAtPointer` |
+| 退出确认加"另存为" | `Exit:8701` | 四按钮 |
+| 状态栏行号与提示不再互相覆盖 | — | `RefreshStatusBar` 拼接 |
+| F8 多选行（最多 20）+ 使用 click.wav | `playUttTiming:2913` | `UttTimingMixer.BuildMulti/LoadClickSamples` |
+| Estimate 的 HPF/LPF FIR + ovlPattern 表 | `estimateParam` | `FirFilter`/`EstimatePowerFilters`/`OverlapPatternMatcher`/`EstimateResources` |
+| Advanced Settings 三个 Play 试听 | `playSin:3011` | `PlayToneTest` |
+| Estimate/GenParam/UttTiming 参数持久化 | `arrayForInitFile` | 各自 `*.json` |
+
+### 8.7 仍未实现（记录在案）
+- Tcl 插件宿主、lib-an 集成、真实音频后端（Audio I/O 设置仍不接线）。
+- 旧 `.tcl` 初始化文件导入、窗口几何持久化、播放游标。
+- F0/功率导出文件、独立参数一览窗口。
+- 单元测试：186 → **271**。
