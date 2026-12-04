@@ -454,6 +454,15 @@ internal static class Translations
             ["playing synthesized voice... (temporary file could not be deleted)"] = new("合成音声を再生中...（一時ファイルを削除できませんでした）", "正在播放合成音…（临时文件无法删除）"),
             ["MFCC tool not found: {0}"] = new("MFCCツールが見つかりません：{0}", "未找到 MFCC 工具：{0}"),
             ["settings could not be saved"] = new("設定を保存できませんでした（フォルダが書き込み不可か、ディスク上の問題）。", "设置无法保存（目录不可写或磁盘问题）。"),
+            ["Up to 20 rows can be checked at once."] = new("一度に試聴できるのは20行までです。先頭20行を再生します。", "一次最多只能试听 20 行。将播放前 20 行。"),
+            ["x1000"] = new("1000倍", "1000 倍"),
+            ["x5000"] = new("5000倍", "5000 倍"),
+            ["x10000"] = new("10000倍", "10000 倍"),
+            ["Show Whole Waveform"] = new("波形全体を表示", "显示完整波形"),
+            ["Zoom x10"] = new("10倍", "10 倍"),
+            ["Zoom x50"] = new("50倍", "50 倍"),
+            ["Zoom x100"] = new("100倍", "100 倍"),
+            ["Play S-E"] = new("S-Eを再生", "播放 S–E"),
         };
         return entries;
     }

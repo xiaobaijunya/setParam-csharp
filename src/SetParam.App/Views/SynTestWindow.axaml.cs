@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -250,15 +252,24 @@ public partial class SynTestWindow : Window
     // ---- 默认值 / 归一化 ----
     private static string DefaultSynEngine()
     {
-        const string x86 = @"c:/Program Files (x86)/UTAU/resampler.exe";
-        const string x64 = @"c:/Program Files/UTAU/resampler.exe";
+        // 旧版只探测 Program Files 下的 UTAU；发行版用户常把 UTAU 装在其它盘，
+        // 这里额外探测 E:\UTAU（用户机器上的实际位置），都找不到时才显示“指定なし”。
+        string[] candidates =
+        [
+            @"E:\UTAU\resampler.exe",
+            @"c:/Program Files (x86)/UTAU/resampler.exe",
+            @"c:/Program Files/UTAU/resampler.exe",
+        ];
 
-        if (File.Exists(x86))
+        foreach (var candidate in candidates)
         {
-            return x86;
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
         }
 
-        return File.Exists(x64) ? x64 : "指定なし";
+        return "指定なし";
     }
 
     private static string NormalizeTone(string? tone)
@@ -318,6 +329,98 @@ public partial class SynTestWindow : Window
         catch
         {
             return null;
+        }
+    }
+}
+
+/// <summary>
+/// “合成テストの設定”的持久化内容（旧版 v(synEngine) / f0(synTone) / ... 这组全局量）。
+/// Core 的设置模型不归本智能体改，这里单独存到 <c>%LOCALAPPDATA%\setParam\syntest.json</c>。
+/// </summary>
+internal sealed class SynTestState
+{
+    public string Engine { get; set; } = string.Empty;
+
+    public string Tone { get; set; } = "C";
+
+    public int Octave { get; set; } = 4;
+
+    public string CSpeed { get; set; } = "100";
+
+    public string Length { get; set; } = "1000";
+
+    public string Volume { get; set; } = "100";
+
+    public string Flag { get; set; } = string.Empty;
+
+    public string Mod { get; set; } = "0";
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(SynTestState))]
+internal partial class SynTestJsonContext : JsonSerializerContext
+{
+}
+
+/// <summary>syntest.json 的读写：文件缺失/损坏时回退默认值，写盘失败不抛给 UI。</summary>
+internal static class SynTestStore
+{
+    public static string DefaultPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "setParam",
+        "syntest.json");
+
+    public static SynTestState Load(string? path = null)
+    {
+        path ??= DefaultPath;
+        try
+        {
+            return JsonSerializer.Deserialize(File.ReadAllText(path), SynTestJsonContext.Default.SynTestState)
+                ?? new SynTestState();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            return new SynTestState();
+        }
+    }
+
+    public static bool Save(SynTestState state, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        path ??= DefaultPath;
+        var temp = path + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(temp,
+                JsonSerializer.Serialize(state, SynTestJsonContext.Default.SynTestState));
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                // 清不掉临时文件不影响主流程。
+            }
+
+            return false;
         }
     }
 }

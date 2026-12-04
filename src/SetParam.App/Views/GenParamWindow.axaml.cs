@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -14,6 +16,7 @@ namespace SetParam.App.Views;
 public partial class GenParamWindow : Window
 {
     private readonly Dictionary<TextBox, string> _lastValidText = [];
+    private readonly GenParamState? _persisted;
     private bool _loading;
 
     /// <summary>proc 参数 undo：菜单入口 1、向导入口 0；只影响生成时是否压 undo 栈。</summary>
@@ -81,12 +84,17 @@ public partial class GenParamWindow : Window
 
     public GenParamWindow()
     {
+        // B4：先加载上次保存的工具设置，控件初始化后回填（文件缺失/损坏时静默用默认值）。
+        _persisted = GenParamStore.LoadOrNull();
         InitializeComponent();
         SetParam.App.Localization.LocalizationService.Apply(this);
+        ApplyStateToProperties(_persisted);
         WireEvents();
         ApplyPropertiesToUi();
         Opened += (_, _) =>
         {
+            // 调用方可能在构造后覆写 public 属性；持久化值优先，真正恢复上次使用的设置。
+            ApplyStateToProperties(_persisted);
             ApplyPropertiesToUi();
             CancelButton.Focus();
         };
@@ -196,6 +204,64 @@ public partial class GenParamWindow : Window
         }
 
         base.OnKeyDown(e);
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        // 关闭时把当前控件值落盘；写盘失败不影响关窗。
+        GenParamStore.Save(new GenParamState
+        {
+            Bpm = Bpm,
+            UtteranceStart = UtteranceStart,
+            StartUnit = StartUnit,
+            Overlap = Overlap,
+            PreUtterance = PreUtterance,
+            Consonant = Consonant,
+            RightBlank = RightBlank,
+            AutoAdjustRen = AutoAdjustRen,
+            VLow = VLow,
+            SRange = SRange,
+            AutoAdjustRen2 = AutoAdjustRen2,
+            AutoAdjustRen2Opt = AutoAdjustRen2Opt,
+            AutoAdjustRen2Pattern = AutoAdjustRen2Pattern,
+            Suffix = Suffix,
+            UseAliasMax = UseAliasMax,
+            AliasMax = AliasMax,
+            UnderScoreMode = UnderScoreMode,
+        });
+        base.OnClosing(e);
+    }
+
+    /// <summary>把持久化的设置灌入 public 属性；非法/越界值保留当前值。文件路径类字段不保存。</summary>
+    private void ApplyStateToProperties(GenParamState? state)
+    {
+        if (state is null)
+        {
+            return;
+        }
+
+        Bpm = NormalizeDouble(state.Bpm, Bpm);
+        UtteranceStart = NormalizeDouble(state.UtteranceStart, UtteranceStart);
+        StartUnit = state.StartUnit switch
+        {
+            "beat" => "beat",
+            "msec" => "msec",
+            _ => StartUnit,
+        };
+        Overlap = NormalizeDouble(state.Overlap, Overlap);
+        PreUtterance = NormalizeDouble(state.PreUtterance, PreUtterance);
+        Consonant = NormalizeDouble(state.Consonant, Consonant);
+        RightBlank = NormalizeDouble(state.RightBlank, RightBlank);
+        AutoAdjustRen = state.AutoAdjustRen != 0 ? 1 : 0;
+        VLow = NormalizeDouble(state.VLow, VLow);
+        SRange = NormalizeDouble(state.SRange, SRange);
+        AutoAdjustRen2 = state.AutoAdjustRen2 != 0 ? 1 : 0;
+        AutoAdjustRen2Opt = state.AutoAdjustRen2Opt ?? AutoAdjustRen2Opt;
+        AutoAdjustRen2Pattern = state.AutoAdjustRen2Pattern ?? AutoAdjustRen2Pattern;
+        Suffix = state.Suffix ?? Suffix;
+        UseAliasMax = state.UseAliasMax == 1 ? 1 : 0;
+        AliasMax = NormalizeDouble(state.AliasMax, AliasMax);
+        UnderScoreMode = state.UnderScoreMode is 1 or 2 ? state.UnderScoreMode : 0;
     }
 
     // ---- 事件 ----
@@ -451,6 +517,119 @@ public partial class GenParamWindow : Window
         catch
         {
             return null;
+        }
+    }
+}
+
+/// <summary>
+/// “パラメータの自動生成”的持久化内容（旧版 genParam(...)）。
+/// aliasRecList 是文件路径、SaveDir 是运行期目录，按 B4 约定不落盘。
+/// </summary>
+internal sealed class GenParamState
+{
+    public string Bpm { get; set; } = "100";
+
+    public string UtteranceStart { get; set; } = "0";
+
+    public string StartUnit { get; set; } = "msec";
+
+    public string Overlap { get; set; } = "0";
+
+    public string PreUtterance { get; set; } = "0";
+
+    public string Consonant { get; set; } = "0";
+
+    public string RightBlank { get; set; } = "0";
+
+    public int AutoAdjustRen { get; set; } = 1;
+
+    public string VLow { get; set; } = "5";
+
+    public string SRange { get; set; } = "300";
+
+    public int AutoAdjustRen2 { get; set; }
+
+    public string AutoAdjustRen2Opt { get; set; } = "-s1 200 -s2 10 -l 2048 -p 128 -m 30 -t 1.0 -d tools";
+
+    public string AutoAdjustRen2Pattern { get; set; } = "あ い う え お ん";
+
+    public string Suffix { get; set; } = string.Empty;
+
+    public int UseAliasMax { get; set; }
+
+    public string AliasMax { get; set; } = "0";
+
+    public int UnderScoreMode { get; set; }
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(GenParamState))]
+internal partial class GenParamJsonContext : JsonSerializerContext
+{
+}
+
+/// <summary>genparam.json 的读写：文件缺失/损坏时返回 null（保留默认值），写盘失败不抛给 UI。</summary>
+internal static class GenParamStore
+{
+    public static string DefaultPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "setParam",
+        "genparam.json");
+
+    public static GenParamState? LoadOrNull(string? path = null)
+    {
+        path ??= DefaultPath;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize(File.ReadAllText(path), GenParamJsonContext.Default.GenParamState);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static bool Save(GenParamState state, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        path ??= DefaultPath;
+        var temp = path + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(temp, JsonSerializer.Serialize(state, GenParamJsonContext.Default.GenParamState));
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                // 清不掉临时文件不影响主流程。
+            }
+
+            return false;
         }
     }
 }

@@ -47,14 +47,17 @@ public sealed class ParamCanvas : Control
     private int _waveRenderedHeight;
     private double _scrollSeconds;
     private double? _fixedPps;
+    private bool _writePositiveE = true;
     private ParamKind? _dragKind;
     private int _analysisVersion;
     private string _spectrumKey = string.Empty;
+    private double _pointerSeconds;
 
     public ParamCanvas()
     {
         ClipToBounds = true;
         Focusable = true;
+        ContextMenu = BuildContextMenu();
         LocalizationService.LanguageChanged += (_, _) => InvalidateVisual();
     }
 
@@ -182,6 +185,15 @@ public sealed class ParamCanvas : Control
 
     public event Action<double, double>? ClickPlayRangeRequested;
 
+    /// <summary>滚轮（无修饰键）请求上/下一行：-1 = 上一行，+1 = 下一行。</summary>
+    public event Action<int>? RowStepRequested;
+
+    /// <summary>滚轮（Alt）请求上/下一个 wav：-1 = 上一个，+1 = 下一个。</summary>
+    public event Action<int>? FileStepRequested;
+
+    /// <summary>面板显隐/高度变化后请求主窗口重新布局（<c>LayoutPanels</c>）。</summary>
+    public event Action? HeightRequested;
+
     public int TotalHeight => WaveHeight + SpectrumHeight + PowerHeight + F0Height + TimeHeight;
 
     public double PixelsPerSecond
@@ -199,6 +211,9 @@ public sealed class ParamCanvas : Control
     }
 
     public double ViewSeconds => _wav is null ? 0 : PlotWidth / Math.Max(PixelsPerSecond, 1e-6);
+
+    /// <summary>最近一次指针在画布上的秒数（无 wav 时为 0）。</summary>
+    public double PointerSeconds => _pointerSeconds;
 
     public double ScrollSeconds
     {
@@ -220,10 +235,35 @@ public sealed class ParamCanvas : Control
         _wavPath = path;
         _wav = WavDecoder.Read(path);
         _scrollSeconds = 0;
-        _fixedPps = null;
+
+        // 切换 wav 时保留用户的横向缩放（旧版行为）：
+        // 若保留的缩放让可见区域 >= 新 wav 全长，就退回"自适应整幅"（等价于最大缩小）；
+        // 否则保持 pps，只把滚动位置夹回新时长范围内。
+        var duration = _wav.DurationSeconds;
+        if (_fixedPps is { } preservedPps && preservedPps > 0 && duration > 0)
+        {
+            var view = PlotWidth / preservedPps;
+            if (view >= duration)
+            {
+                _fixedPps = null;
+            }
+            else
+            {
+                _scrollSeconds = Math.Clamp(_scrollSeconds, 0, duration - view);
+            }
+        }
+        else if (duration <= 0)
+        {
+            _fixedPps = null;
+        }
+
         _powerValues = [];
         _pitchValues = [];
         _pitchSourceWav = null;
+        // 频谱缓存按"整段 wav"生成，换文件必须失效；否则 SpectrumKey 不含时长/内容，
+        // 会继续显示上一份 wav 的频谱。
+        _specBitmap = null;
+        _spectrumKey = string.Empty;
         _analysisVersion++;
         RebuildBitmap();
         InvalidateVisual();
@@ -236,6 +276,7 @@ public sealed class ParamCanvas : Control
         _entry = null;
         _waveBitmap = null;
         _specBitmap = null;
+        _spectrumKey = string.Empty;
         _powerValues = [];
         _pitchValues = [];
         _pitchSourceWav = null;
@@ -260,8 +301,10 @@ public sealed class ParamCanvas : Control
 
         var anchor = anchorSeconds ?? (_scrollSeconds + (ViewSeconds / 2));
         var oldPps = PixelsPerSecond;
-        var newPps = Math.Clamp(oldPps * (zoomIn ? 1.25 : 0.8), 1, 100000);
-        _fixedPps = newPps;
+        var (minPps, maxPps) = ZoomLimits();
+        var newPps = Math.Clamp(oldPps * (zoomIn ? 1.25 : 0.8), minPps, maxPps);
+        // 正好缩到整幅时改回"自适应"（_fixedPps = null），窗口变宽后也仍然铺满而不是留白。
+        _fixedPps = newPps <= minPps ? null : newPps;
         var view = PlotWidth / newPps;
         _scrollSeconds = Math.Clamp(anchor - (view / 2), 0, Math.Max(_wav.DurationSeconds - view, 0));
         RebuildBitmap();
@@ -277,12 +320,72 @@ public sealed class ParamCanvas : Control
         }
 
         var anchor = anchorSeconds ?? (_scrollSeconds + (ViewSeconds / 2));
-        _fixedPps = pps <= 0 ? null : pps;
+        var (minPps, maxPps) = ZoomLimits();
+        var clamped = Math.Clamp(pps, minPps, maxPps);
+        _fixedPps = pps <= 0 || clamped <= minPps ? null : clamped;
         var view = PlotWidth / PixelsPerSecond;
         _scrollSeconds = Math.Clamp(anchor - (view / 2), 0, Math.Max(_wav.DurationSeconds - view, 0));
         RebuildBitmap();
         InvalidateVisual();
         ViewChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 按“整幅的倍数”设置缩放（旧版 Show 菜单的 x10/x50/x100）：
+    /// <c>pps = 整幅 pps * factor</c>，并限制绘制宽度不超过旧版的 48000px。
+    /// <paramref name="factor"/> &lt;= 0 等价于 <see cref="ZoomTo(double, double?)"/>(0)（整幅自适应）。
+    /// </summary>
+    public void ZoomToFactor(double factor)
+    {
+        if (_wav is null)
+        {
+            return;
+        }
+
+        var duration = _wav.DurationSeconds;
+        if (factor <= 0 || duration <= 1e-9)
+        {
+            ZoomTo(0);
+            return;
+        }
+
+        var pps = (PlotWidth / duration) * factor;
+        ZoomTo(Math.Min(pps, 48000.0 / duration));
+    }
+
+    /// <summary>
+    /// 相对当前缩放乘 <paramref name="factor"/>（F11/F12 用：1.5 缩小、1.5 放大）。
+    /// 锚点默认取 <see cref="PointerSeconds"/>；上限同样受 48000px 约束（见 <see cref="ZoomLimits"/>）。
+    /// </summary>
+    public void ZoomStep(double factor, double? anchorSeconds = null)
+    {
+        if (_wav is null || factor <= 0)
+        {
+            return;
+        }
+
+        ZoomTo(PixelsPerSecond * factor, anchorSeconds ?? PointerSeconds);
+    }
+
+    /// <summary>
+    /// 缩放下界 = 整幅刚好铺满（view == duration），避免"缩得比整幅还小"出现空白。
+    /// 上界至少 100000（极短 wav 的整幅 pps 可能超过它，此时仍允许继续放大），
+    /// 同时不超过旧版的"波形宽度 48000px"（<c>source_proc-setParam.tcl:4303</c>）。
+    /// </summary>
+    private (double Min, double Max) ZoomLimits()
+    {
+        var duration = _wav?.DurationSeconds ?? 0;
+        var minPps = duration > 1e-9
+            ? Math.Max(PlotWidth / duration, 1)
+            : 1;
+        var maxPps = Math.Max(minPps * 64, 100000);
+        if (duration > 1e-9)
+        {
+            // 窗口本身比 48000px 还宽时也不能让 min > max（Math.Clamp 会抛异常）。
+            maxPps = Math.Max(Math.Min(maxPps, 48000.0 / duration), minPps);
+        }
+
+        return (minPps, maxPps);
     }
 
     public void ScrollBy(double seconds)
@@ -291,6 +394,44 @@ public sealed class ParamCanvas : Control
     }
 
     public void ScrollToStart() => ScrollSeconds = 0;
+
+    /// <summary>
+    /// 把给定时间滚到可视区域正中（旧版 <c>jumpRec</c> 的
+    /// <c>xview moveto (paramS - cWidth/2/pps)/sndLength</c>）。
+    /// 没有 wav 时不动；滚动量夹到 <c>[0, duration - view]</c>。
+    /// </summary>
+    public void ScrollToSeconds(double seconds)
+    {
+        if (_wav is null || _wav.DurationSeconds <= 0)
+        {
+            return;
+        }
+
+        var view = ViewSeconds;
+        var max = Math.Max(_wav.DurationSeconds - view, 0);
+        ScrollSeconds = Math.Clamp(seconds - (view / 2), 0, max);
+    }
+
+    /// <summary>把当前条目的某条参数线滚到可视区域正中（AutoFocus 用，旧版 <c>jumpRec</c>）。</summary>
+    public void ScrollToParam(ParamKind kind)
+    {
+        if (_entry is null || _wav is null || _wav.DurationSeconds <= 0)
+        {
+            return;
+        }
+
+        var values = ReadValues();
+        var seconds = kind switch
+        {
+            ParamKind.S => values.S,
+            ParamKind.O => values.O,
+            ParamKind.P => values.P,
+            ParamKind.C => values.C,
+            ParamKind.E => values.E,
+            _ => values.S,
+        };
+        ScrollToSeconds(seconds);
+    }
 
     public void RefreshColors()
     {
@@ -355,11 +496,21 @@ public sealed class ParamCanvas : Control
 
         if (ShowSpectrum)
         {
-            if (_specBitmap is not null)
+            if (_specBitmap is not null && _wav is not null && _wav.DurationSeconds > 0)
             {
-                context.DrawImage(_specBitmap,
-                    new Rect(0, 0, _specBitmap.PixelSize.Width, _specBitmap.PixelSize.Height),
-                    new Rect(plotLeft, y, plotWidth, SpectrumHeight));
+                // _specBitmap 是"整段 wav、固定宽度"的位图；按当前可见时间区间换算源矩形，
+                // 这样缩放/横向滚动时频谱内容会跟着放大、平移，而不是整段拉伸铺满。
+                var duration = _wav.DurationSeconds;
+                var fullWidth = _specBitmap.PixelSize.Width;
+                var fullHeight = _specBitmap.PixelSize.Height;
+                if (fullWidth > 0 && fullHeight > 0)
+                {
+                    var sourceWidth = Math.Clamp(ViewSeconds / duration * fullWidth, 1, fullWidth);
+                    var sourceLeft = Math.Clamp(_scrollSeconds / duration * fullWidth, 0, fullWidth - sourceWidth);
+                    context.DrawImage(_specBitmap,
+                        new Rect(sourceLeft, 0, sourceWidth, fullHeight),
+                        new Rect(plotLeft, y, plotWidth, SpectrumHeight));
+                }
             }
 
             for (var i = 0; i < 4; i++)
@@ -509,12 +660,31 @@ public sealed class ParamCanvas : Control
         }
 
         var pen = new Pen(new SolidColorBrush(PowerColor), 1);
-        var count = Math.Max(_powerValues.Length, 1);
+        var frames = _powerValues.Length;
+
+        // 每个功率值代表 PowerFrameSeconds 的时间跨度；该设置可能为 0（旧版允许），
+        // 此时退化为"整段时间均分到所有帧"，避免除零。
+        var duration = _wav?.DurationSeconds ?? 0;
+        var frameSeconds = PowerFrameSeconds > 1e-9
+            ? PowerFrameSeconds
+            : (duration > 0 ? duration / frames : 1);
+
+        var pps = PixelsPerSecond;
+        var viewStart = _scrollSeconds;
+        var viewEnd = viewStart + ViewSeconds;
+
+        // 只遍历可见区间（含左右各一帧，保证曲线在边界处连续）。
+        var first = (int)Math.Floor(viewStart / frameSeconds);
+        var last = (int)Math.Ceiling(viewEnd / frameSeconds);
+        first = Math.Clamp(first, 0, frames - 1);
+        last = Math.Clamp(last, 0, frames - 1);
+
         Point? previous = null;
-        for (var i = 0; i < _powerValues.Length; i++)
+        for (var i = first; i <= last; i++)
         {
             var db = _powerValues[i];
-            var x = plotLeft + ((double)i / count * plotWidth);
+            var x = plotLeft + (((i * frameSeconds) - viewStart) * pps);
+            x = Math.Clamp(x, plotLeft, plotLeft + plotWidth);
             var y = top + height - ((db - min) / (max - min) * height);
             var point = new Point(x, Math.Clamp(y, top, top + height));
             if (previous is { } p)
@@ -986,8 +1156,12 @@ public sealed class ParamCanvas : Control
         var o = s + (entry.O.Value / 1000d);
         var p = s + (entry.P.Value / 1000d);
         var c = s + (entry.C.Value / 1000d);
-        var e = entry.E.Value >= 0 ? length - (entry.E.Value / 1000d) : s + (entry.E.Value / -1000d);
-        return new ParamValues(s, o, p, c, e, entry.E.Value < 0);
+
+        // 记法在拖动开始时锁定（_writePositiveE），否则负记法条目一旦被写成正值，
+        // 下一帧这里按符号判定就会翻成正记法，右边界瞬间跳到文件末尾。
+        var positiveE = _dragKind is not null ? _writePositiveE : EffectivePositiveE;
+        var e = positiveE ? length - (entry.E.Value / 1000d) : s + (entry.E.Value / -1000d);
+        return new ParamValues(s, o, p, c, e, !positiveE);
     }
 
     private void WriteValues(ParamValues values, bool positiveE)
@@ -1004,10 +1178,13 @@ public sealed class ParamCanvas : Control
         entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
         entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
         entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
-        var eMs = ToMs(values.E);
-        entry.E = OtoValue.FromValue(positiveE
-            ? Math.Round(_wav!.DurationSeconds * 1000d) - eMs
-            : sMs - eMs);
+
+        // E 原本是空的（该行没有右空白值）就不要凭空造一个出来。
+        if (!entry.E.IsEmpty)
+        {
+            entry.E = OtoValue.FromValue(RightBlankNotation.EncodeWrite(
+                values.S, values.E, _wav!.DurationSeconds, positiveE, IntegerMilliseconds));
+        }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -1019,6 +1196,20 @@ public sealed class ParamCanvas : Control
         }
 
         var point = e.GetCurrentPoint(this);
+
+        // 中键：命中参数线时播放 S..该线（旧版中键行为）；不改变选中/拖动状态。
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            var middleHit = HitTestParam(point.Position.X);
+            if (middleHit is not null)
+            {
+                PlayFromSTo(middleHit.Value);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (!point.Properties.IsLeftButtonPressed)
         {
             return;
@@ -1027,7 +1218,7 @@ public sealed class ParamCanvas : Control
         var hit = HitTestParam(point.Position.X);
         if (hit is null)
         {
-            var seconds = _scrollSeconds + ((point.Position.X - YAxisWidth - 1) / PixelsPerSecond);
+            var seconds = SecondsAt(point.Position.X);
             if (TimingAdjustMode)
             {
                 EditStarted?.Invoke();
@@ -1037,6 +1228,7 @@ public sealed class ParamCanvas : Control
                     SoundLength = _wav.DurationSeconds,
                     PushOthers = BlankBroom,
                     MoveSMovesOthers = false,
+                    MovePMovesOthers = SetP == false,
                     AllowNegativeO = AllowNegativeO,
                     IntegerMilliseconds = IntegerMilliseconds,
                 });
@@ -1076,6 +1268,7 @@ public sealed class ParamCanvas : Control
         }
 
         _dragKind = hit;
+        _writePositiveE = EffectivePositiveE;
         EditStarted?.Invoke();
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -1084,27 +1277,21 @@ public sealed class ParamCanvas : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        var x = e.GetPosition(this).X;
+        _pointerSeconds = _wav is null
+            ? 0
+            : Math.Clamp(SecondsAt(x), 0, _wav.DurationSeconds);
+
         if (_dragKind is null || _entry is null || _wav is null)
         {
             return;
         }
 
-        var x = e.GetPosition(this).X;
-        var seconds = _scrollSeconds + ((x - YAxisWidth - 1) / PixelsPerSecond);
-        seconds = Math.Clamp(seconds, 0, _wav.DurationSeconds);
+        var seconds = Math.Clamp(SecondsAt(x), 0, _wav.DurationSeconds);
         var values = ReadValues();
-        var linkAll = FollowKind == _dragKind;
-        var result = ParamConstraints.Apply(values, _dragKind.Value, seconds, new ParamConstraintOptions
-        {
-            SoundLength = _wav.DurationSeconds,
-            PushOthers = BlankBroom,
-            MoveSMovesOthers = SetS == false && _dragKind == ParamKind.S,
-            AllowNegativeO = AllowNegativeO,
-            IntegerMilliseconds = IntegerMilliseconds,
-            LinkAllParams = linkAll,
-        });
+        var result = ParamConstraints.Apply(values, _dragKind.Value, seconds, BuildConstraintOptions(_dragKind.Value));
 
-        WriteValues(result, EffectivePositiveE);
+        WriteValues(result, _writePositiveE);
         EntryValuesChanged?.Invoke();
         InvalidateVisual();
     }
@@ -1115,6 +1302,7 @@ public sealed class ParamCanvas : Control
         if (_dragKind is not null)
         {
             _dragKind = null;
+            _writePositiveE = true;
             e.Pointer.Capture(null);
         }
     }
@@ -1122,17 +1310,350 @@ public sealed class ParamCanvas : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        var delta = e.Delta.Y;
+        if (delta == 0)
         {
-            var anchor = _scrollSeconds + ((e.GetPosition(this).X - YAxisWidth) / PixelsPerSecond);
-            Zoom(e.Delta.Y > 0, anchor);
+            return;
+        }
+
+        var position = e.GetPosition(this);
+        var up = delta > 0;
+
+        // Control+Shift：纵向调整鼠标所在面板的高度（旧版 bind <Control-Shift-MouseWheel>）。
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            AdjustPanelHeight(position.Y, up ? 20 : -20);
+            e.Handled = true;
+        }
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            Zoom(up, SecondsAt(position.X));
+            e.Handled = true;
+        }
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            FileStepRequested?.Invoke(up ? -1 : 1);
             e.Handled = true;
         }
         else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
-            ScrollBy(-e.Delta.Y * (ViewSeconds / 10));
+            ScrollBy(-delta * (ViewSeconds / 10));
             e.Handled = true;
         }
+        else
+        {
+            // 旧版 <MouseWheel>：上 = 前一行（prevList），下 = 后一行（nextList）。
+            RowStepRequested?.Invoke(up ? -1 : 1);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// 旧版 Control+Shift+滚轮：按鼠标所在面板调整高度 ±<paramref name="delta"/>px。
+    /// 只改自身字段并重绘；高度不小于 20；其它面板变高时从波形高度里扣，保证总高度不超过画布高度。
+    /// </summary>
+    private void AdjustPanelHeight(double y, int delta)
+    {
+        var boundsHeight = Bounds.Height;
+        if (boundsHeight <= 0)
+        {
+            return;
+        }
+
+        var panel = PanelAt(y);
+        if (panel < 0)
+        {
+            return;
+        }
+
+        var current = panel switch
+        {
+            0 => WaveHeight,
+            1 => SpectrumHeight,
+            2 => PowerHeight,
+            3 => F0Height,
+            _ => 0,
+        };
+        if (current <= 0)
+        {
+            return;
+        }
+
+        var next = Math.Max(20, current + delta);
+        if (next == current)
+        {
+            return;
+        }
+
+        // 本窗口把波形当作“剩余高度”的接收者（见 MainWindow.LayoutPanels）：
+        // 其它面板变高时从波形里扣掉同样的高度，避免总高度超过画布而被裁掉。
+        var total = TotalHeight + (next - current);
+        if (total > boundsHeight)
+        {
+            var over = total - (int)boundsHeight;
+            if (panel == 0 || !ShowWave)
+            {
+                return;
+            }
+
+            var newWaveHeight = WaveHeight - over;
+            if (newWaveHeight < 20)
+            {
+                return;
+            }
+
+            WaveHeight = newWaveHeight;
+        }
+
+        switch (panel)
+        {
+            case 0:
+                WaveHeight = next;
+                break;
+            case 1:
+                SpectrumHeight = next;
+                break;
+            case 2:
+                PowerHeight = next;
+                break;
+            case 3:
+                F0Height = next;
+                break;
+        }
+
+        InvalidateVisual();
+    }
+
+    /// <summary>画布 y 坐标落在哪个面板：0 = 波形，1 = 频谱，2 = 能量，3 = F0；不在面板内返回 -1。</summary>
+    private int PanelAt(double y)
+    {
+        var top = 0;
+        if (ShowWave)
+        {
+            if (y < top + WaveHeight)
+            {
+                return 0;
+            }
+
+            top += WaveHeight;
+        }
+
+        if (ShowSpectrum)
+        {
+            if (y < top + SpectrumHeight)
+            {
+                return 1;
+            }
+
+            top += SpectrumHeight;
+        }
+
+        if (ShowPower)
+        {
+            if (y < top + PowerHeight)
+            {
+                return 2;
+            }
+
+            top += PowerHeight;
+        }
+
+        if (ShowF0 && y < top + F0Height)
+        {
+            return 3;
+        }
+
+        return -1;
+    }
+
+    /// <summary>画布 x 坐标 → 绝对秒数（无 wav 时 0）。</summary>
+    private double SecondsAt(double x)
+    {
+        if (_wav is null)
+        {
+            return 0;
+        }
+
+        return _scrollSeconds + ((x - YAxisWidth - 1) / PixelsPerSecond);
+    }
+
+    /// <summary>
+    /// 拖动 / 键盘设值时共用的参数约束（与 <see cref="OnPointerMoved"/> 完全一致）：
+    /// setS=0 时 S 带着其它参数一起平移，setP=0 时 P 与 S/O/C 保持相对位置。
+    /// </summary>
+    private ParamConstraintOptions BuildConstraintOptions(ParamKind kind) => new()
+    {
+        SoundLength = _wav?.DurationSeconds ?? 0,
+        PushOthers = BlankBroom,
+        MoveSMovesOthers = SetS == false && kind == ParamKind.S,
+        MovePMovesOthers = SetP == false,
+        AllowNegativeO = AllowNegativeO,
+        IntegerMilliseconds = IntegerMilliseconds,
+        LinkAllParams = FollowKind == kind,
+    };
+
+    /// <summary>
+    /// 把 <paramref name="kind"/> 指定的参数移到 <paramref name="seconds"/>
+    /// （F1–F5 / Alt+F1、Alt+F3 等主窗口按键路径调用）。
+    /// 走与鼠标拖动相同的 <see cref="ParamConstraints"/> 约束；无 wav/条目时返回 false。
+    /// 撤销点由这里压一次（<see cref="EditStarted"/>），调用方不要重复触发。
+    /// </summary>
+    public bool SetParamAt(double seconds, ParamKind kind)
+    {
+        if (_entry is null || _wav is null || _wav.DurationSeconds <= 0)
+        {
+            return false;
+        }
+
+        EditStarted?.Invoke();
+        var values = ReadValues();
+        var result = ParamConstraints.Apply(values, kind, seconds, BuildConstraintOptions(kind));
+        WriteValues(result, EffectivePositiveE);
+        EntryValuesChanged?.Invoke();
+        InvalidateVisual();
+        return true;
+    }
+
+    /// <summary>播放 S..<paramref name="kind"/> 对应的参数线（命中 S 本身时播放 S..E）。</summary>
+    private void PlayFromSTo(ParamKind kind)
+    {
+        var values = ReadValues();
+        double left;
+        double right;
+        if (kind == ParamKind.S)
+        {
+            left = values.S;
+            right = values.E;
+        }
+        else
+        {
+            var target = kind switch
+            {
+                ParamKind.O => values.O,
+                ParamKind.P => values.P,
+                ParamKind.C => values.C,
+                ParamKind.E => values.E,
+                _ => values.S,
+            };
+            left = Math.Min(values.S, target);
+            right = Math.Max(values.S, target);
+        }
+
+        if (right > left)
+        {
+            ClickPlayRangeRequested?.Invoke(left, right);
+        }
+    }
+
+    private MenuItem? _menuShowWave;
+    private MenuItem? _menuShowSpectrum;
+    private MenuItem? _menuShowPower;
+    private MenuItem? _menuShowF0;
+
+    /// <summary>
+    /// 波形右键菜单（旧版 PopUpMenu 的子集）：面板显隐、缩放档位、播放 S–E。
+    /// 文案保持英文常量，不经过 <see cref="LocalizationService"/>。
+    /// </summary>
+    private ContextMenu BuildContextMenu()
+    {
+        var menu = new ContextMenu();
+
+        MenuItem AddToggle(string header, bool isChecked, Action<bool> apply)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = isChecked,
+            };
+            item.Click += (_, _) => apply(item.IsChecked);
+            menu.Items.Add(item);
+            return item;
+        }
+
+        void AddCommand(string header, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+
+        void AddSeparator() => menu.Items.Add(new Separator());
+
+        _menuShowWave = AddToggle("Show Waveform", ShowWave, value =>
+        {
+            ShowWave = value;
+            WaveHeight = value ? Math.Max(100, WaveHeight) : 0;
+            InvalidateVisual();
+            HeightRequested?.Invoke();
+        });
+        _menuShowSpectrum = AddToggle("Show Spectrum", ShowSpectrum, value =>
+        {
+            ShowSpectrum = value;
+            SpectrumHeight = value ? DefaultSpecHeight : 0;
+            SetPanelShown(value);
+            InvalidateVisual();
+            HeightRequested?.Invoke();
+        });
+        _menuShowPower = AddToggle("Show Power", ShowPower, value =>
+        {
+            ShowPower = value;
+            PowerHeight = value ? DefaultPowHeight : 0;
+            SetPanelShown(value);
+            InvalidateVisual();
+            HeightRequested?.Invoke();
+        });
+        _menuShowF0 = AddToggle("Show F0", ShowF0, value =>
+        {
+            ShowF0 = value;
+            F0Height = value ? DefaultF0Height : 0;
+            SetPanelShown(value);
+            InvalidateVisual();
+            HeightRequested?.Invoke();
+        });
+
+        AddSeparator();
+        AddCommand("Show Whole Waveform", () => ZoomTo(0));
+        AddCommand("Zoom x10", () => ZoomToFactor(10));
+        AddCommand("Zoom x50", () => ZoomToFactor(50));
+        AddCommand("Zoom x100", () => ZoomToFactor(100));
+
+        AddSeparator();
+        AddCommand("Play S-E", PlaySelection);
+
+        menu.Opening += (_, _) => SyncContextMenu();
+        return menu;
+    }
+
+    /// <summary>打开右键菜单前同步勾选状态（主窗口菜单也可能改过 Show*）。</summary>
+    private void SyncContextMenu()
+    {
+        _menuShowWave?.IsChecked = ShowWave;
+        _menuShowSpectrum?.IsChecked = ShowSpectrum;
+        _menuShowPower?.IsChecked = ShowPower;
+        _menuShowF0?.IsChecked = ShowF0;
+    }
+
+    /// <summary>显隐面板后刷新分析（频谱/能量/F0 需要重新生成位图）。</summary>
+    private void SetPanelShown(bool shown)
+    {
+        if (shown && _wav is not null && Bounds.Width > 0)
+        {
+            RefreshAnalysis();
+        }
+    }
+
+    /// <summary>右键菜单“播放 S–E”：帧范围换算成秒后交给主窗口播放。</summary>
+    private void PlaySelection()
+    {
+        var range = GetPlayRange();
+        if (range is null || _wav is null)
+        {
+            return;
+        }
+
+        var rate = _wav.SampleRate;
+        ClickPlayRangeRequested?.Invoke(range.Value.StartFrame / (double)rate, range.Value.EndFrame / (double)rate);
     }
 
     private ParamKind? HitTestParam(double x)

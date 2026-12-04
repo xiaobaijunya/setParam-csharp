@@ -35,6 +35,11 @@ public partial class MainWindow : Window
     private bool _closePromptRunning;
     private bool _suppressSelection;
     private string _autoFocus = "P";
+    private bool _synSettingsLoaded;
+    private string _rowText = string.Empty;
+    private string _statusText = string.Empty;
+    private int _uttPlaybackVersion;
+    private bool _uttSequenceActive;
     private bool _cutBlankEnabled;
     private string _keyword = string.Empty;
     private int _searchDirection = 1;
@@ -90,6 +95,12 @@ public partial class MainWindow : Window
     private MenuItem? _recentParentsMenu;
     private MenuItem? _undoItem;
     private MenuItem? _redoItem;
+    /// <summary>Alt+F1 / Alt+F3 按住期间的联动目标（S 或 P）。</summary>
+    private ParamKind? _altLinkKind;
+    /// <summary>联动基准：当前行 + 按下 Alt+F1/F3 时的 S/P 毫秒值。</summary>
+    private (OtoEntry Entry, double Value)? _altLinkSnapshot;
+    /// <summary>最近一次鼠标在波形上的绝对秒数（F1–F5 与带锚点的缩放使用）。</summary>
+    private double? _canvasPointerSeconds;
     private readonly MenuItem _showWaveItem;
     private readonly MenuItem _showSpectrumItem;
     private readonly MenuItem _showPowerItem;
@@ -137,8 +148,17 @@ public partial class MainWindow : Window
         Canvas.EntryValuesChanged += OnCanvasValuesChanged;
         Canvas.EditStarted += PushUndo;
         Canvas.PointerPressed += OnCanvasPointerPressed;
+        Canvas.PointerMoved += OnCanvasPointerMoved;
         Canvas.SizeChanged += (_, _) => LayoutPanels();
         Canvas.ViewChanged += SyncTimeScroll;
+        // 画布滚轮/右键菜单发出的事件：换行、换 wav、面板高度变化。
+        Canvas.RowStepRequested += delta => MoveRow(delta);
+        Canvas.FileStepRequested += delta => MoveToAdjacentFileId(delta);
+        Canvas.HeightRequested += () =>
+        {
+            LayoutPanels();
+            SyncShowMenuChecks();
+        };
         Canvas.ClickPlayRangeRequested += (start, end) =>
         {
             if (Canvas.Wav is not { } wav)
@@ -154,6 +174,10 @@ public partial class MainWindow : Window
 
         SaveDirButton.Click += async (_, _) => await ChooseFolder();
         SaveDirPickButton.Click += async (_, _) => await ChooseFolder();
+
+        // F10 在 Windows/Avalonia 里默认被菜单栏吃掉（"激活菜单栏"），OnKeyDown 收不到，
+        // 所以用隧道阶段先截获 F10 = 测试合成。
+        AddHandler(KeyDownEvent, OnTunnelKeyDown, RoutingStrategies.Tunnel);
 
         TimeScroll.ValueChanged += (_, _) =>
         {
@@ -178,8 +202,26 @@ public partial class MainWindow : Window
     {
         StartupProbe.WriteLog();
         _settings = SettingsStore.Load();
+        // v(autoFocus) 在旧版是 global 变量，这里没有对应的 Core 设置项，单独落到
+        // %LOCALAPPDATA%\setParam\autofocus.txt（见 LoadAutoFocus / SaveAutoFocus）。
+        _autoFocus = LoadAutoFocus();
         ApplySettings();
         BuildMenu();
+
+        // 无命令行的普通启动：恢复上一次打开过的声库目录（旧版启动时自动读回最近目录）。
+        // 只尝试第一个仍存在的目录，失败静默忽略，启动阶段不弹任何错误框。
+        if (AppCommandLine.VoicebankPath is null && AppCommandLine.WavPath is null &&
+            _settings.RecentFolders.FirstOrDefault(Directory.Exists) is { } recent)
+        {
+            try
+            {
+                LoadVoicebank(recent);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                SetStatus(ex.Message);
+            }
+        }
 
         if (AppCommandLine.WavPath is { } path)
         {
@@ -223,7 +265,7 @@ public partial class MainWindow : Window
         file.Items.Add(new Separator());
         file.Items.Add(CommandItem("Load Voice Configurations (Ctrl+o)", async () => await OpenOtoFile()));
         file.Items.Add(CommandItem("Save Voice Configurations (Ctrl+s)", () => SaveCurrentSet()));
-        file.Items.Add(CommandItem("Save Voice Configurations as ... (Ctrl+Shift+s)", SaveCurrentSetAs));
+        file.Items.Add(CommandItem("Save Voice Configurations as ... (Ctrl+Shift+s)", () => _ = SaveCurrentSetAs()));
         file.Items.Add(CommandItem("Pick up Minimum Voices for a ust File", OpenReadUst));
         file.Items.Add(CommandItem("Merge Another oto.ini", MergeOto));
         file.Items.Add(new Separator());
@@ -264,7 +306,10 @@ public partial class MainWindow : Window
         zoom.Items.Add(CommandItem("x10", () => ZoomFactor(10)));
         zoom.Items.Add(CommandItem("x50", () => ZoomFactor(50)));
         zoom.Items.Add(CommandItem("x100", () => ZoomFactor(100)));
-        zoom.Items.Add(CommandItem("Maximum Zoom", () => ZoomFactor(100)));
+        zoom.Items.Add(CommandItem("x1000", () => ZoomFactor(1000)));
+        zoom.Items.Add(CommandItem("x5000", () => ZoomFactor(5000)));
+        zoom.Items.Add(CommandItem("x10000", () => ZoomFactor(10000)));
+        zoom.Items.Add(CommandItem("Maximum Zoom", ZoomMaximum));
         zoom.Items.Add(CommandItem("Change Zoom...", OpenChangeZoom));
         show.Items.Add(zoom);
         var axis = new MenuItem { Header = "Time Axis" };
@@ -784,6 +829,8 @@ public partial class MainWindow : Window
 
         _currentEntry = _currentSet.File.Entries[index];
         LoadEntry(_currentEntry, index);
+        // 表格自己处理的 ↑↓ / Tab / 鼠标换行不经过 MoveRow，这里统一补一次自动聚焦。
+        FocusAutoFocusParam();
     }
 
     private async void HandleTableCommand(string command)
@@ -986,20 +1033,222 @@ public partial class MainWindow : Window
 
     private void UpdateMessage()
     {
-        if (_currentSet is null || _currentSet.File.Entries.Count == 0)
-        {
-            MessageLabel.Text = "0 / 0";
-            return;
-        }
-
-        MessageLabel.Text = $"{ParamTable.SelectedRow + 1} / {_currentSet.File.Entries.Count}";
+        // 状态栏只有一个 TextBlock（MainWindow.axaml 不在本次修改清单里），旧实现
+        // UpdateMessage/SetStatus 互相覆盖：换行后操作提示会消失。这里把两部分拼起来，
+        // 行号始终在左、操作提示附在后面，两者都不再丢失。
+        _rowText = _currentSet is null || _currentSet.File.Entries.Count == 0
+            ? "0 / 0"
+            : $"{ParamTable.SelectedRow + 1} / {_currentSet.File.Entries.Count}";
+        RefreshStatusBar();
     }
 
     private void OnCanvasValuesChanged()
     {
+        ApplyAltLinkDelta();
         ParamTable.Refresh();
         UpdateMessage();
         SetDirty(true);
+    }
+
+    /// <summary>
+    /// Alt+F1 / Alt+F3 联动：把当前行相对按下时基准的 S/P 增量平移到同 FileId 的其它行。
+    /// 旧版 <c>_changeOtherS</c> 只处理 E&gt;=0 的行；负记法（E&lt;0）的右空白不动。
+    /// </summary>
+    private void ApplyAltLinkDelta()
+    {
+        if (_altLinkKind is not { } kind || _altLinkSnapshot is not { } snapshot ||
+            _currentEntry is null)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(snapshot.Entry, _currentEntry))
+        {
+            ClearAltLink();
+            return;
+        }
+
+        var current = KindValueMs(_currentEntry, kind);
+        var delta = current - snapshot.Value;
+        if (Math.Abs(delta) > 1e-9)
+        {
+            ShiftOtherRowsOfSameFile(_currentEntry, kind, delta);
+        }
+
+        _altLinkSnapshot = (_currentEntry, current);
+    }
+
+    private static double KindValueMs(OtoEntry entry, ParamKind kind)
+        => kind == ParamKind.S ? entry.S.Value : entry.P.Value;
+
+    private void ShiftOtherRowsOfSameFile(OtoEntry source, ParamKind kind, double deltaMs)
+    {
+        if (_currentSet is null || kind is not (ParamKind.S or ParamKind.P) ||
+            Math.Abs(deltaMs) < 1e-9)
+        {
+            return;
+        }
+
+        var max = Math.Max((Canvas.Wav?.DurationSeconds ?? 0) * 1000d, 0);
+        foreach (var other in _currentSet.File.Entries)
+        {
+            if (ReferenceEquals(other, source) ||
+                !string.Equals(other.FileId, source.FileId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // 旧版 _changeOtherS 只动 E >= 0 的行；E 为空按 0（非负）处理。
+            if (other.E.Value < 0)
+            {
+                continue;
+            }
+
+            var shifted = KindValueMs(other, kind) + deltaMs;
+            if (max > 0)
+            {
+                shifted = Math.Clamp(shifted, 0, max);
+            }
+            else
+            {
+                shifted = Math.Max(shifted, 0);
+            }
+
+            if (kind == ParamKind.S)
+            {
+                other.S = OtoValue.FromValue(shifted);
+            }
+            else
+            {
+                other.P = OtoValue.FromValue(shifted);
+            }
+
+            if (!other.E.IsEmpty && other.E.Value >= 0)
+            {
+                var e = other.E.Value - deltaMs;
+                other.E = OtoValue.FromValue(max > 0 ? Math.Clamp(e, 0, max) : Math.Max(e, 0));
+            }
+        }
+    }
+
+    private void StartAltLink(ParamKind kind)
+    {
+        _altLinkKind = kind;
+        _altLinkSnapshot = _currentEntry is { } entry ? (entry, KindValueMs(entry, kind)) : null;
+    }
+
+    private void ClearAltLink()
+    {
+        _altLinkKind = null;
+        _altLinkSnapshot = null;
+    }
+
+    private void OnCanvasPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (Canvas.Wav is not { DurationSeconds: > 0 } wav)
+        {
+            _canvasPointerSeconds = null;
+            return;
+        }
+
+        var x = e.GetPosition(Canvas).X;
+        var seconds = Canvas.ScrollSeconds +
+                      ((x - ParamCanvas.YAxisWidth - 1) / Math.Max(Canvas.PixelsPerSecond, 1e-6));
+        _canvasPointerSeconds = Math.Clamp(seconds, 0, wav.DurationSeconds);
+    }
+
+    /// <summary>
+    /// F1–F5：把鼠标位置设置为当前行的 S/O/P/C/E（旧版 setParam 的按键路径）。
+    /// 本副本的 ParamCanvas 尚无 PointerSeconds / SetParamAt，因此在这里用公开的
+    /// ScrollSeconds / PixelsPerSecond / EffectivePositiveE 等价实现。
+    /// </summary>
+    private void SetParamAtPointer(ParamKind kind)
+    {
+        if (_currentEntry is not { } entry || Canvas.Wav is not { DurationSeconds: > 0 } wav)
+        {
+            return;
+        }
+
+        var seconds = _canvasPointerSeconds ?? (Canvas.ScrollSeconds + (Canvas.ViewSeconds / 2));
+        seconds = Math.Clamp(seconds, 0, wav.DurationSeconds);
+
+        PushUndo();
+        var positiveE = Canvas.EffectivePositiveE;
+        var values = ReadEntryValues(entry, wav.DurationSeconds, positiveE);
+        var result = ParamConstraints.Apply(values, kind, seconds, new ParamConstraintOptions
+        {
+            SoundLength = wav.DurationSeconds,
+            PushOthers = Canvas.BlankBroom,
+            MoveSMovesOthers = !Canvas.SetS && kind == ParamKind.S,
+            AllowNegativeO = Canvas.AllowNegativeO,
+            IntegerMilliseconds = Canvas.IntegerMilliseconds,
+            LinkAllParams = Canvas.FollowKind == kind,
+        });
+        WriteEntryValues(entry, result, wav.DurationSeconds, positiveE, kind, Canvas.IntegerMilliseconds);
+        Canvas.SetEntry(entry);
+        Canvas.RefreshEntry();
+        OnCanvasValuesChanged();
+    }
+
+    private static ParamValues ReadEntryValues(OtoEntry entry, double wavSeconds, bool positiveE)
+    {
+        var s = entry.S.Value / 1000d;
+        var o = s + (entry.O.Value / 1000d);
+        var p = s + (entry.P.Value / 1000d);
+        var c = s + (entry.C.Value / 1000d);
+        var e = positiveE
+            ? wavSeconds - (entry.E.Value / 1000d)
+            : s + (entry.E.Value / -1000d);
+        return new ParamValues(s, o, p, c, e, !positiveE);
+    }
+
+    private static void WriteEntryValues(
+        OtoEntry entry,
+        ParamValues values,
+        double wavSeconds,
+        bool positiveE,
+        ParamKind kind,
+        bool integerMilliseconds)
+    {
+        double ToMs(double seconds) => integerMilliseconds
+            ? Math.Round(seconds * 1000d, MidpointRounding.AwayFromZero)
+            : seconds * 1000d;
+
+        var sMs = ToMs(values.S);
+        entry.S = OtoValue.FromValue(sMs);
+        entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
+        entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
+        entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
+
+        // F1–F4 不凭空给原本为空的 E 造值；只有 F5 或 E 本来就有值时写回。
+        if (kind == ParamKind.E || !entry.E.IsEmpty)
+        {
+            entry.E = OtoValue.FromValue(RightBlankNotation.EncodeWrite(
+                values.S, values.E, wavSeconds, positiveE, integerMilliseconds));
+        }
+    }
+
+    private void ReloadCurrentWav()
+    {
+        var path = Canvas.WavPath;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            SetStatus(T("wav file not found: {0}", path ?? string.Empty));
+            return;
+        }
+
+        try
+        {
+            // LoadWav 内部保留 _fixedPps，因此重新载入不会丢缩放。
+            Canvas.LoadWav(path);
+            Canvas.SetEntry(_currentEntry);
+            Canvas.RefreshEntry();
+            SyncTimeScroll();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            SetStatus(T("waveform reload failed: {0}: {1}", path, ex.Message));
+        }
     }
 
     private void OnTableCellCommitted(TkTableCellEventArgs e)
@@ -1018,6 +1267,12 @@ public partial class MainWindow : Window
 
     private void OnCanvasPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // 兜底：若系统没有把 Alt 的 KeyUp 送到窗口，下一次不带 Alt 的点击也会退出联动。
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            ClearAltLink();
+        }
+
         Focus();
     }
 
@@ -1063,6 +1318,8 @@ public partial class MainWindow : Window
         {
             ParamTable.SelectedRow = index;
             LoadEntry(set.File.Entries[index], index);
+            // 换 oto / 音阶后旧版同样会走 jumpRec 的聚焦逻辑。
+            FocusAutoFocusParam();
         }
         else
         {
@@ -1360,11 +1617,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SaveCurrentSetAs()
+    private async Task<bool> SaveCurrentSetAs()
     {
         if (_currentSet is null)
         {
-            return;
+            return false;
         }
 
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -1376,13 +1633,13 @@ public partial class MainWindow : Window
         });
         if (file is null)
         {
-            return;
+            return false;
         }
 
         var path = file.TryGetLocalPath();
         if (string.IsNullOrEmpty(path))
         {
-            return;
+            return false;
         }
 
         try
@@ -1392,7 +1649,7 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SetStatus(T("save failed: {0}", ex.Message));
-            return;
+            return false;
         }
 
         // 另存成功后当前 set 的 SourcePath 已被 OtoFile.Save 更新，标题/星号随之刷新。
@@ -1404,6 +1661,7 @@ public partial class MainWindow : Window
         }
 
         SetStatus(T("saved: {0}", path));
+        return true;
     }
 
     private async void LoadInitialisationFile()
@@ -1870,6 +2128,27 @@ public partial class MainWindow : Window
 
     private bool SetEValue() => Canvas.EffectivePositiveE;
 
+    /// <summary>把 "が ぎ ぐ" 这种空格分隔的模式串切成列表；空串返回 null（= 不滤波）。</summary>
+    private static IReadOnlyList<string>? SplitPatterns(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? null : parts;
+    }
+
+    /// <summary>右键菜单改了面板显隐后，把 Show 菜单的勾选同步过来。</summary>
+    private void SyncShowMenuChecks()
+    {
+        _showWaveItem.IsChecked = Canvas.ShowWave;
+        _showSpectrumItem.IsChecked = Canvas.ShowSpectrum;
+        _showPowerItem.IsChecked = Canvas.ShowPower;
+        _showF0Item.IsChecked = Canvas.ShowF0;
+    }
+
     private async void OpenCutWav()
     {
         if (_currentSet?.Directory is not { } dir || !Directory.Exists(dir))
@@ -2141,28 +2420,130 @@ public partial class MainWindow : Window
     private async void OpenAutoFocus()
     {
         var dialog = new AutoFocusWindow(_autoFocus);
+        // 旧版没有 OK/Cancel：关闭时返回 true 表示选择已改变（Escape 也是“即时生效”），
+        // false 表示没变（例如直接关窗），此时不回写、也不落盘。
         if (await dialog.ShowDialog<bool>(this))
         {
             _autoFocus = dialog.AutoFocus;
+            SaveAutoFocus(_autoFocus);
         }
     }
 
-    private async void OpenSynTest()
+    /// <summary>v(autoFocus) 的持久化路径（Core 的 Editing 设置里没有这个字段）。</summary>
+    private static string AutoFocusFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "setParam",
+        "autofocus.txt");
+
+    /// <summary>读 v(autoFocus)；文件缺失/损坏/非法值时用旧版默认值 "P"。</summary>
+    private static string LoadAutoFocus()
     {
-        var dialog = new SynTestWindow(_synEngine, _synTone, _synOctave, _synCSpeed, _synLength,
-            _synVolume, _synFlag, _synMod);
-        if (await dialog.ShowDialog<bool>(this))
+        try
         {
-            _synEngine = dialog.SynEngine;
-            _synTone = dialog.SynTone;
-            _synOctave = dialog.SynOctave;
-            _synCSpeed = dialog.SynCSpeed;
-            _synLength = dialog.SynLength;
-            _synVolume = dialog.SynVolume;
-            _synFlag = dialog.SynFlag;
-            _synMod = dialog.SynMod;
+            if (!File.Exists(AutoFocusFilePath))
+            {
+                return "P";
+            }
+
+            return NormalizeAutoFocus(File.ReadAllText(AutoFocusFilePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            return "P";
         }
     }
+
+    /// <summary>写 v(autoFocus)；写盘失败不打扰用户（与 SettingsStore 的兜底策略一致）。</summary>
+    private static void SaveAutoFocus(string value)
+    {
+        try
+        {
+            var path = AutoFocusFilePath;
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(path, NormalizeAutoFocus(value));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            // 设置没保存成功不影响编辑。
+        }
+    }
+
+    private static string NormalizeAutoFocus(string? value)
+        => value?.Trim().ToLowerInvariant() switch
+        {
+            "s" => "S",
+            "o" => "O",
+            "p" => "P",
+            "c" => "C",
+            "e" => "E",
+            "none" => "none",
+            _ => "P",
+        };
+
+    private async void OpenSynTest()
+    {
+        EnsureSynTestSettingsLoaded();
+        var dialog = new SynTestWindow(_synEngine, _synTone, _synOctave, _synCSpeed, _synLength,
+            _synVolume, _synFlag, _synMod);
+        // 旧版没有 OK/Cancel，关闭即生效：ShowDialog 的 bool 恒为 false，不能据此丢弃输入。
+        _ = await dialog.ShowDialog<bool>(this);
+        _synEngine = NormalizeSynEngine(dialog.SynEngine);
+        _synTone = dialog.SynTone;
+        _synOctave = dialog.SynOctave;
+        _synCSpeed = dialog.SynCSpeed;
+        _synLength = dialog.SynLength;
+        _synVolume = dialog.SynVolume;
+        _synFlag = dialog.SynFlag;
+        _synMod = dialog.SynMod;
+        SaveSynTestSettings();
+    }
+
+    /// <summary>首次打开“合成测试设置”时从 syntest.json 回填上次的值。</summary>
+    private void EnsureSynTestSettingsLoaded()
+    {
+        if (_synSettingsLoaded)
+        {
+            return;
+        }
+
+        _synSettingsLoaded = true;
+        var state = SynTestStore.Load();
+        _synEngine = NormalizeSynEngine(state.Engine);
+        _synTone = state.Tone is { Length: > 0 } tone ? tone : "C";
+        _synOctave = Math.Clamp(state.Octave, 2, 5);
+        _synCSpeed = state.CSpeed ?? "100";
+        _synLength = state.Length ?? "1000";
+        _synVolume = state.Volume ?? "100";
+        _synFlag = state.Flag ?? string.Empty;
+        _synMod = state.Mod ?? "0";
+    }
+
+    private void SaveSynTestSettings()
+    {
+        // 保存失败不影响使用（SynTestStore.Save 内部已经吞掉 IO 异常）。
+        SynTestStore.Save(new SynTestState
+        {
+            Engine = _synEngine,
+            Tone = _synTone,
+            Octave = _synOctave,
+            CSpeed = _synCSpeed,
+            Length = _synLength,
+            Volume = _synVolume,
+            Flag = _synFlag,
+            Mod = _synMod,
+        });
+    }
+
+    /// <summary>旧版未找到引擎时按钮显示日文占位符“指定なし”，不能当成真实路径保存/使用。</summary>
+    private static string NormalizeSynEngine(string? engine)
+        => string.IsNullOrWhiteSpace(engine) || engine == "指定なし" ? string.Empty : engine;
 
     private async void OpenUttTiming()
     {
@@ -2368,6 +2749,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        var estimateResources = EstimateResources.Load(AppContext.BaseDirectory);
         var options = new ParamEstimateOptions
         {
             FrameSeconds = ParseDouble(dialog.FrameLength, 0.002),
@@ -2382,6 +2764,12 @@ public partial class MainWindow : Window
             Window = dialog.WindowType,
             VLowDb = ParseDouble(dialog.VLow, 40),
             OvlRatio = ParseDouble(dialog.OvlRatio, 0.4),
+            // 旧版按 tools/hpf-*.txt、lpf-*.txt 做 FIR 后重算功率；模式表来自 estimate-ovlPattern.txt。
+            HighPassPatterns = SplitPatterns(dialog.HpfPattern),
+            LowPassPatterns = SplitPatterns(dialog.LpfPattern),
+            HighPassCoefficients = estimateResources.HighPassCoefficients,
+            LowPassCoefficients = estimateResources.LowPassCoefficients,
+            OverlapPatterns = estimateResources.OverlapPatterns,
         };
 
         PushUndo();
@@ -2750,24 +3138,42 @@ public partial class MainWindow : Window
             var other = OtoFile.Load(file, detection.Encoding);
             PushUndo();
             var added = 0;
+            var overwritten = 0;
             foreach (var entry in other.Entries)
             {
-                var exists = _currentSet.File.Entries.Any(e =>
+                // 旧版 mergeParamFile 以 fid + alias 匹配，匹配到则用新文件的
+                // S/C/E/P/O/comment 覆盖现有行；这里按需求用 FileName + Alias（忽略大小写）。
+                var target = _currentSet.File.Entries.FirstOrDefault(e =>
                     string.Equals(e.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(e.Alias, entry.Alias, StringComparison.Ordinal));
-                if (!exists)
+                    string.Equals(e.Alias, entry.Alias, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
                 {
                     _currentSet.File.Entries.Add(Clone(entry));
                     added++;
+                    continue;
                 }
+
+                target.S = entry.S;
+                target.O = entry.O;
+                target.P = entry.P;
+                target.C = entry.C;
+                target.E = entry.E;
+                target.Comment = entry.Comment;
+                overwritten++;
             }
 
             _suppressSelection = true;
             ParamTable.Entries = _currentSet.File.Entries;
             _suppressSelection = false;
             ParamTable.Refresh();
+            if (_currentEntry is not null)
+            {
+                Canvas.SetEntry(_currentEntry);
+                Canvas.RefreshEntry();
+            }
+
             SetDirty(true);
-            SetStatus(T("merged {0} entries: {1}", added, file));
+            SetStatus(T("merged {0} entries: {1}", added + overwritten, file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -2902,20 +3308,51 @@ public partial class MainWindow : Window
         }
 
         PushUndo();
-        var comparer = byKana
-            ? StringComparer.Create(CultureInfo.GetCultureInfo("ja-JP"), false)
-            : StringComparer.OrdinalIgnoreCase;
+        // 旧版 sortByVowel：以别名第 2 段（假名部分）+ 第 1 段 + 末尾序号为键；
+        // 别名空时退回 FileId。Tcl 的 string compare 等价于 ordinal 比较。
         var sorted = byKana
-            ? _currentSet.File.Entries.OrderBy(e => e.Alias, comparer).ThenBy(e => e.FileName, comparer).ToList()
-            : _currentSet.File.Entries.OrderBy(e => e.FileName, comparer).ToList();
+            ? _currentSet.File.Entries
+                .OrderBy(KanaSortKey, StringComparer.Ordinal)
+                .ThenBy(e => e.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : _currentSet.File.Entries.OrderBy(e => e.FileName, StringComparer.OrdinalIgnoreCase).ToList();
         _currentSet.File.Entries.Clear();
         _currentSet.File.Entries.AddRange(sorted);
         _suppressSelection = true;
         ParamTable.Entries = _currentSet.File.Entries;
         _suppressSelection = false;
         ParamTable.Refresh();
+        if (_currentEntry is { } selected)
+        {
+            var index = _currentSet.File.Entries.IndexOf(selected);
+            if (index >= 0)
+            {
+                ParamTable.SelectedRow = index;
+                LoadEntry(selected, index);
+            }
+        }
+
         SetDirty(true);
         SetStatus(byKana ? T("sorted by KANA") : T("sorted by wav file name"));
+    }
+
+    /// <summary>旧版 sortByVowel 的排序键（别名 "前 后" → "后" + "前" + 末尾数字）。</summary>
+    private static string KanaSortKey(OtoEntry entry)
+    {
+        var key = string.IsNullOrEmpty(entry.Alias) ? entry.FileId : entry.Alias;
+        var space = key.IndexOf(' ');
+        var pre = space >= 0 ? key[..space] : string.Empty;
+        var now = space >= 0 ? key[(space + 1)..] : key;
+        var split = 0;
+        while (split < now.Length && !char.IsAsciiDigit(now[split]))
+        {
+            split++;
+        }
+
+        // Tcl regexp ^([^0-9]+)(.*)$ 不匹配以数字开头的字符串：此时 now 原样保留。
+        return split == 0
+            ? pre + now
+            : string.Concat(now.AsSpan(0, split), pre, now.AsSpan(split));
     }
 
     private async void RemoveDcAll()
@@ -3316,7 +3753,30 @@ public partial class MainWindow : Window
         }
 
         var width = Math.Max(Canvas.Bounds.Width - ParamCanvas.YAxisWidth - 1, 1);
-        Canvas.ZoomTo(width / Math.Max(wav.DurationSeconds / factor, 1e-6));
+        var pps = width / Math.Max(wav.DurationSeconds / factor, 1e-6);
+        // 旧版最大 48000 px/秒；Canvas.ZoomTo 自己还会再夹一次。
+        Canvas.ZoomTo(Math.Min(pps, 48000));
+    }
+
+    private void ZoomMaximum()
+    {
+        if (Canvas.Wav is null)
+        {
+            return;
+        }
+
+        Canvas.ZoomTo(48000, _canvasPointerSeconds);
+    }
+
+    private void ZoomAtPointer(double factor)
+    {
+        if (Canvas.Wav is null)
+        {
+            return;
+        }
+
+        // 旧版 F11/F12：1.5 倍缩放，锚点是鼠标所在时间。
+        Canvas.ZoomTo(Canvas.PixelsPerSecond * factor, _canvasPointerSeconds);
     }
 
     private async void ShowVersion()
@@ -3334,7 +3794,16 @@ public partial class MainWindow : Window
 
     private void SetStatus(string text)
     {
-        MessageLabel.Text = text;
+        _statusText = text;
+        RefreshStatusBar();
+    }
+
+    /// <summary>行号（左）与操作提示（右）共用一个 TextBlock，避免互相覆盖。</summary>
+    private void RefreshStatusBar()
+    {
+        MessageLabel.Text = _rowText.Length == 0
+            ? _statusText
+            : _statusText.Length == 0 ? _rowText : $"{_rowText}    {_statusText}";
     }
 
     private void SetDirty(bool dirty)
@@ -3348,6 +3817,7 @@ public partial class MainWindow : Window
     private enum UnsavedAction
     {
         Save,
+        SaveAs,
         Discard,
         Cancel,
     }
@@ -3377,12 +3847,15 @@ public partial class MainWindow : Window
         try
         {
             var action = await AskUnsavedChangesAsync(
-                T("The current voice configuration has unsaved changes. Save before exiting?"));
+                T("The current voice configuration has unsaved changes. Save before exiting?"),
+                allowSaveAs: true);
             switch (action)
             {
                 case UnsavedAction.Cancel:
                     return;
                 case UnsavedAction.Save when !SaveCurrentSet():
+                    return;
+                case UnsavedAction.SaveAs when !await SaveCurrentSetAs():
                     return;
             }
 
@@ -3413,7 +3886,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private async Task<UnsavedAction> AskUnsavedChangesAsync(string message)
+    private async Task<UnsavedAction> AskUnsavedChangesAsync(string message, bool allowSaveAs = false)
     {
         var dialog = new Window
         {
@@ -3464,8 +3937,13 @@ public partial class MainWindow : Window
             panel.Children.Add(button);
         }
 
-        // TkMessageBox 只支持 Yes/No 或 OK，这里用同样的外观实现三选。
+        // TkMessageBox 只支持 1/2 个按钮，这里自绘模态窗；退出时按旧版加“另存为”。
         AddButton(T("Save"), UnsavedAction.Save);
+        if (allowSaveAs)
+        {
+            AddButton(T("Save Voice Configurations as"), UnsavedAction.SaveAs);
+        }
+
         AddButton(T("Don't Save"), UnsavedAction.Discard);
         AddButton(T("Cancel"), UnsavedAction.Cancel);
 
@@ -3477,6 +3955,9 @@ public partial class MainWindow : Window
 
     private void TogglePlay()
     {
+        // 其它播放入口一旦触发，正在进行的 F8 多行序列就必须停手，不能再抢回音频设备。
+        _uttPlaybackVersion++;
+        _uttSequenceActive = false;
         var path = Canvas.WavPath;
         AudioPlayback.Toggle(path);
         SetStatus(AudioPlayback.IsPlaying ? T("playing...") : T("stopped"));
@@ -3489,6 +3970,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _uttPlaybackVersion++;
+        _uttSequenceActive = false;
         AudioPlayback.PlayRange(wav, range.StartFrame, range.EndFrame);
         SetStatus(T("playing S-E..."));
     }
@@ -3497,16 +3980,22 @@ public partial class MainWindow : Window
     {
         if (AudioPlayback.IsPlaying)
         {
+            _uttPlaybackVersion++;
+            _uttSequenceActive = false;
             AudioPlayback.Stop();
             SetStatus(T("stopped"));
             return;
         }
 
+        _uttPlaybackVersion++;
+        _uttSequenceActive = false;
         if (_currentSet is null || Canvas.GetParamTimes() is not { } times)
         {
             return;
         }
 
+        // 用户可能没打开过“合成测试设置”就直接按 F10，这里补一次持久化回填。
+        EnsureSynTestSettingsLoaded();
         if (string.IsNullOrWhiteSpace(_synEngine) || !File.Exists(_synEngine))
         {
             _ = TkMessageBox.ShowAsync(this, T("Synthesis engine is not configured."), T("Warning"));
@@ -3518,6 +4007,14 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        var tone = string.IsNullOrWhiteSpace(_synTone) ? "C" : _synTone;
+        var octave = Math.Clamp(_synOctave, 2, 5);
+        // 旧版 globalVar.tcl 的默认值；设置框里被清空/写成非法数字时不能把空串喂给引擎。
+        var cspeed = SynNumber(_synCSpeed, "100");
+        var length = SynNumber(_synLength, "1000");
+        var volume = SynNumber(_synVolume, "100");
+        var mod = SynNumber(_synMod, "0");
 
         var input = Path.Combine(_currentSet.Directory, entry.FileName);
         if (!File.Exists(input))
@@ -3533,21 +4030,24 @@ public partial class MainWindow : Window
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // resampler 会在"当前目录"读写 <wav>.frq 缓存；cwd 不是声库目录时它直接崩溃
+            // （实测 0xC0000005）。UTAU 也是以声库目录为 cwd 调用引擎的。
+            WorkingDirectory = _currentSet.Directory,
         };
         foreach (var arg in new[]
                  {
                      input,
                      output,
-                     $"{_synTone}{_synOctave}",
-                     _synCSpeed,
+                     $"{tone}{octave}",
+                     cspeed,
                      _synFlag,
                      // 旧版 playSyn 直接传 paramU 的毫秒值，不能除以 1000 变成秒。
                      entry.S.Value.ToString("0.###", CultureInfo.InvariantCulture),
-                     _synLength,
+                     length,
                      entry.C.Value.ToString("0.###", CultureInfo.InvariantCulture),
                      entry.E.Value.ToString("0.###", CultureInfo.InvariantCulture),
-                     _synVolume,
-                     _synMod,
+                     volume,
+                     mod,
                  })
         {
             start.ArgumentList.Add(arg);
@@ -3658,6 +4158,13 @@ public partial class MainWindow : Window
     private static string OneLine(string text)
         => text.Replace('\r', ' ').Replace('\n', ' ').Trim();
 
+    /// <summary>resampler 的数值参数：空串 / 非数字 / NaN / ∞ 一律换成旧版默认值。</summary>
+    private static string SynNumber(string? text, string fallback)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+           && double.IsFinite(value)
+            ? text!
+            : fallback;
+
     private static bool TryDeleteFile(string path)
     {
         try
@@ -3675,18 +4182,141 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PlayUttTiming()
+    private async void PlayUttTiming()
     {
-        if (Canvas.Wav is not { } wav || Canvas.GetParamTimes() is not { } times)
+        // 旧版 F8 是“播放/停止”切换：多行序列播放中再按一次应该停止，而不是叠一层。
+        if (_uttSequenceActive)
+        {
+            _uttSequenceActive = false;
+            _uttPlaybackVersion++;
+            AudioPlayback.Stop();
+            SetStatus(T("stopped"));
+            return;
+        }
+
+        if (Canvas.Wav is not { } wav || Canvas.GetParamTimes() is null)
         {
             return;
         }
 
+        if (_currentSet is null)
+        {
+            return;
+        }
+
+        // 旧版 playUttTiming 按表格矩形选区逐行混音（最多 20 行）；UttTimingMixer.Build 只做
+        // 单行混音（Core 不归本智能体改），所以多选时按行顺序依次生成并播放，不伪造合并结果。
+        var rows = CollectUttTimingRows();
+        if (rows.Count > 20)
+        {
+            rows.RemoveRange(20, rows.Count - 20);
+            _ = TkMessageBox.ShowAsync(this, T("Up to 20 rows can be checked at once."), T("Warning"));
+        }
+
+        var set = _currentSet;
+        // 序列播放期间用户可能换行，画布里的 wav 只对应“开始播放时”的这一行。
+        var canvasRow = ParamTable.SelectedRow;
         var tempo = ParseDouble(_uttTempo, 100);
         var preCount = ParseInt(_uttPreCount);
-        var mixed = UttTimingMixer.Build(wav, times.S, times.E, times.P, preCount, tempo, _uttMix);
-        AudioPlayback.Play(mixed);
+        // 旧版 click 音取 guideBGM/click.wav；读不到时由 UttTimingMixer 退回合成短音。
+        var clickSamples = string.IsNullOrWhiteSpace(_uttClickWav) || !File.Exists(_uttClickWav)
+            ? null
+            : UttTimingMixer.LoadClickSamples(_uttClickWav, wav.SampleRate);
+        var version = ++_uttPlaybackVersion;
+        _uttSequenceActive = true;
         SetStatus(T("pre-utterance check playback..."));
+
+        try
+        {
+            foreach (var row in rows)
+            {
+                if (version != _uttPlaybackVersion)
+                {
+                    return;
+                }
+
+                if (row < 0 || row >= set.File.Entries.Count)
+                {
+                    continue;
+                }
+
+                var entry = set.File.Entries[row];
+                WavData source;
+                if (row == canvasRow)
+                {
+                    // 当前行直接用画布已载入的 wav，避免重复读盘。
+                    source = wav;
+                }
+                else
+                {
+                    var sourcePath = Path.Combine(set.Directory, entry.FileName);
+                    if (!File.Exists(sourcePath))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        source = WavDecoder.Read(sourcePath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                    {
+                        continue;
+                    }
+                }
+
+                var rowTimes = EntryParamTimes(entry, source.DurationSeconds);
+                var mixed = UttTimingMixer.Build(source, rowTimes.S, rowTimes.E, rowTimes.P, preCount, tempo, _uttMix, 0, clickSamples);
+                if (version != _uttPlaybackVersion)
+                {
+                    return;
+                }
+
+                AudioPlayback.Play(mixed);
+                await Task.Delay(TimeSpan.FromSeconds(mixed.DurationSeconds + 0.03));
+            }
+        }
+        finally
+        {
+            // 只有“这一轮序列仍然是当前序列”时才清标记；被新一轮取代时由新一轮维护。
+            if (version == _uttPlaybackVersion)
+            {
+                _uttSequenceActive = false;
+            }
+        }
+    }
+
+    /// <summary>选区覆盖的行（按顺序去重）；没有多选时就是当前行。</summary>
+    private List<int> CollectUttTimingRows()
+    {
+        var rows = new List<int>();
+        foreach (var (row, _) in ParamTable.GetSelectedCells())
+        {
+            if (rows.Count == 0 || rows[^1] != row)
+            {
+                rows.Add(row);
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            rows.Add(ParamTable.SelectedRow);
+        }
+
+        return rows;
+    }
+
+    /// <summary>某一行 S/O/P/C/E 的绝对秒数（与 ParamCanvas.ReadValues 的换算一致）。</summary>
+    private static (double S, double O, double P, double C, double E) EntryParamTimes(
+        OtoEntry entry,
+        double wavSeconds)
+    {
+        var s = entry.S.Value / 1000d;
+        return (s,
+            s + (entry.O.Value / 1000d),
+            s + (entry.P.Value / 1000d),
+            s + (entry.C.Value / 1000d),
+            entry.E.Value >= 0 ? wavSeconds - (entry.E.Value / 1000d) : s + (entry.E.Value / -1000d));
     }
 
     private void PlayNamedRange(int mode)
@@ -3735,13 +4365,26 @@ public partial class MainWindow : Window
 
         var startFrame = Math.Clamp((int)Math.Round(start * wav.SampleRate), 0, Math.Max(wav.FrameCount - 1, 0));
         var endFrame = Math.Clamp((int)Math.Round(end * wav.SampleRate), startFrame + 1, wav.FrameCount);
+        _uttPlaybackVersion++;
+        _uttSequenceActive = false;
         AudioPlayback.PlayRange(wav, startFrame, endFrame);
         SetStatus(T("playing range {0}...", mode));
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    /// <summary>隧道阶段的按键处理：只截菜单栏会吞掉的键（当前只有 F10）。</summary>
+    private void OnTunnelKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Source is TextBox)
+        if (e.Key != Key.F10 || e.KeyModifiers != KeyModifiers.None || e.Source is TextBox)
+        {
+            return;
+        }
+
+        PlaySyn();
+        e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {        if (e.Source is TextBox)
         {
             base.OnKeyDown(e);
             return;
@@ -3750,6 +4393,40 @@ public partial class MainWindow : Window
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+
+        // 已经松开 Alt 后的下一次按键就退出联动，避免残留状态影响普通编辑。
+        if (_altLinkKind is not null && !alt)
+        {
+            ClearAltLink();
+        }
+
+        // Alt+F1 / Alt+F3：进入同 wav 联动模式；真正的增量在 OnCanvasValuesChanged 里应用。
+        if (alt && !ctrl && e.Key is Key.F1 or Key.F3)
+        {
+            StartAltLink(e.Key == Key.F1 ? ParamKind.S : ParamKind.P);
+            e.Handled = true;
+            return;
+        }
+
+        // F1–F5：把鼠标位置设置为当前行的 S/O/P/C/E（无 Ctrl/Alt/Shift 时）。
+        if (!ctrl && !alt && !shift)
+        {
+            ParamKind? kind = e.Key switch
+            {
+                Key.F1 => ParamKind.S,
+                Key.F2 => ParamKind.O,
+                Key.F3 => ParamKind.P,
+                Key.F4 => ParamKind.C,
+                Key.F5 => ParamKind.E,
+                _ => null,
+            };
+            if (kind is { } target)
+            {
+                SetParamAtPointer(target);
+                e.Handled = true;
+                return;
+            }
+        }
 
         if (ctrl)
         {
@@ -3773,6 +4450,14 @@ public partial class MainWindow : Window
                     return;
                 case Key.F5:
                     PlayNamedRange(5);
+                    e.Handled = true;
+                    return;
+                case Key.F6:
+                    MoveRow(1);
+                    e.Handled = true;
+                    return;
+                case Key.F7:
+                    MoveRow(-1);
                     e.Handled = true;
                     return;
                 case Key.C:
@@ -3808,7 +4493,7 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 case Key.S when shift:
-                    SaveCurrentSetAs();
+                    _ = SaveCurrentSetAs();
                     e.Handled = true;
                     return;
                 case Key.S:
@@ -3829,6 +4514,10 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 case Key.Space:
+                    PlayRange();
+                    e.Handled = true;
+                    return;
+                case Key.P when alt:
                     PlayRange();
                     e.Handled = true;
                     return;
@@ -3866,6 +4555,30 @@ public partial class MainWindow : Window
         {
             Canvas.SetP = !Canvas.SetP;
             SyncSetSPChecks();
+            e.Handled = true;
+            return;
+        }
+
+        // Alt+↑/↓：上一个 / 下一个 wav（复用 Alt+F6/F7 的 FileId 跳转）。
+        if (alt && !ctrl && (e.Key == Key.Up || e.Key == Key.Down))
+        {
+            MoveToAdjacentFileId(e.Key == Key.Down ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
+
+        // 无修饰的 c：重新载入当前 wav（保留横向缩放）。
+        if (!ctrl && !alt && !shift && e.Key == Key.C)
+        {
+            ReloadCurrentWav();
+            e.Handled = true;
+            return;
+        }
+
+        // 旧版 Alt+F6 / Alt+F7：跳到一个 FileId 不同的行（同一音源内切换 wav）。
+        if (alt && !ctrl && (e.Key == Key.F6 || e.Key == Key.F7))
+        {
+            MoveToAdjacentFileId(e.Key == Key.F6 ? 1 : -1);
             e.Handled = true;
             return;
         }
@@ -3908,11 +4621,11 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             case Key.F11:
-                Canvas.Zoom(false);
+                ZoomAtPointer(1 / 1.5);
                 e.Handled = true;
                 return;
             case Key.F12:
-                Canvas.Zoom(true);
+                ZoomAtPointer(1.5);
                 e.Handled = true;
                 return;
             case Key.F8:
@@ -3940,6 +4653,17 @@ public partial class MainWindow : Window
         base.OnKeyDown(e);
     }
 
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        // 旧版“松开 Alt 即退出联动”；松开 F1/F3 但 Alt 仍按住时保持联动。
+        if (_altLinkKind is not null && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            ClearAltLink();
+        }
+
+        base.OnKeyUp(e);
+    }
+
     private void MoveRow(int delta)
     {
         if (_currentSet is null || _currentSet.File.Entries.Count == 0)
@@ -3949,8 +4673,49 @@ public partial class MainWindow : Window
 
         ParamTable.SelectedRow = Math.Clamp(ParamTable.SelectedRow + delta, 0, _currentSet.File.Entries.Count - 1);
         ParamTable.EnsureRowVisible(ParamTable.SelectedRow);
+        FocusAutoFocusParam();
+    }
 
-        // 旧版 v(autoFocus)：换行时把焦点移到指定参数列（S/O/P/C/E/none）。
+    /// <summary>
+    /// 旧版 nextWav / prevWav（Alt+F6 / Alt+F7）：跳到相邻的、FileId 不同的行。
+    /// 普通 F6/F7 仍然是 MoveRow(±1)，语义不变。
+    /// </summary>
+    private void MoveToAdjacentFileId(int direction)
+    {
+        if (_currentSet is null)
+        {
+            return;
+        }
+
+        var entries = _currentSet.File.Entries;
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var index = Math.Clamp(ParamTable.SelectedRow, 0, entries.Count - 1);
+        var fileId = entries[index].FileId;
+        for (var i = index + direction; i >= 0 && i < entries.Count; i += direction)
+        {
+            if (string.Equals(entries[i].FileId, fileId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            ParamTable.SelectedRow = i;
+            ParamTable.EnsureRowVisible(i);
+            FocusAutoFocusParam();
+            return;
+        }
+    }
+
+    /// <summary>
+    /// 旧版 jumpRec 的“自动聚焦”：换行后选中 v(autoFocus) 对应的参数列，
+    /// 并把该参数的绝对时间滚到画布中央（依赖 Canvas.GetParamTimes，不新增 Canvas API）。
+    /// v(autoFocus) == "none" 或没有波形时只保留列选择（旧版同样只在 sndLength &gt; 0 时滚动）。
+    /// </summary>
+    private void FocusAutoFocusParam()
+    {
         var column = _autoFocus.ToLowerInvariant() switch
         {
             "s" => 1,
@@ -3960,9 +4725,40 @@ public partial class MainWindow : Window
             "e" => 5,
             _ => -1,
         };
-        if (column > 0)
+        if (column <= 0)
         {
-            ParamTable.SelectedColumn = column;
+            return;
+        }
+
+        ParamTable.SelectedColumn = column;
+        if (Canvas.Wav is not { } wav || Canvas.GetParamTimes() is not { } times)
+        {
+            return;
+        }
+
+        var seconds = column switch
+        {
+            1 => times.S,
+            2 => times.O,
+            3 => times.P,
+            4 => times.C,
+            5 => times.E,
+            _ => double.NaN,
+        };
+        if (!double.IsFinite(seconds))
+        {
+            return;
+        }
+
+        var view = Canvas.ViewSeconds;
+        var target = Math.Clamp(
+            seconds - (view / 2),
+            0,
+            Math.Max(wav.DurationSeconds - view, 0));
+        // 值没变时不要重复 RebuildBitmap（多选拖拽换行时每个格子都会走这里）。
+        if (Math.Abs(Canvas.ScrollSeconds - target) > 1e-9)
+        {
+            Canvas.ScrollSeconds = target;
         }
     }
 }

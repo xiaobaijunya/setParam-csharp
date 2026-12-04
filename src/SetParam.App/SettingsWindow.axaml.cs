@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using SetParam.App.Localization;
 using SetParam.App.Views;
+using SetParam.Core.Audio;
 using SetParam.Core.Settings;
 
 namespace SetParam.App;
@@ -95,6 +96,7 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         SetParam.App.Localization.LocalizationService.Apply(this);
+        WireTonePreviewButtons();
         InitializeControlLists();
         WireEvents();
         InitializeWindow();
@@ -248,6 +250,64 @@ public partial class SettingsWindow : Window
         F0ShowMinFreq = ToneFrequency(minTone, minOctave);
 
         UpdateF0UiFromProperties();
+    }
+
+    // ---- 事件：三个 “Play” 试听按钮（旧版 playSin）----
+
+    /// <summary>
+    /// F0 区 / 目标音区的三个 Play 按钮在 XAML 里没有 x:Name（不能改 axaml），
+    /// 按“标签所在 StackPanel 里的 Play 按钮”定位，避免依赖控件命名或视觉顺序猜测。
+    /// </summary>
+    private void WireTonePreviewButtons()
+    {
+        AttachPlayButton(F0ShowMaxFreqLabel, () => F0ShowMaxFreq);
+        AttachPlayButton(F0ShowMinFreqLabel, () => F0ShowMinFreq);
+        AttachPlayButton(F0TgtFreqLabel, () => F0TgtFreq);
+    }
+
+    private void AttachPlayButton(TextBlock label, Func<int> readFrequency)
+    {
+        if (label.Parent is not Panel panel)
+        {
+            return;
+        }
+
+        foreach (var child in panel.Children)
+        {
+            if (child is Button { Content: string text } button &&
+                string.Equals(text, "Play", StringComparison.Ordinal))
+            {
+                button.Click += (_, _) => PlayToneTest(readFrequency());
+                return;
+            }
+        }
+    }
+
+    /// <summary>旧版 playSin(freq, vol, length)：~0.4 秒正弦、音量 0.25、两端 10ms 淡入淡出。</summary>
+    private static void PlayToneTest(int frequency)
+    {
+        if (frequency <= 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            const int rate = 44100;
+            const double seconds = 0.4;
+            const double volume = 0.25;
+            var frames = (int)(rate * seconds);
+            var fadeFrames = Math.Max((int)(rate * 0.01), 1);
+            var samples = new float[frames];
+            for (var i = 0; i < frames; i++)
+            {
+                var envelope = Math.Min(1.0, Math.Min(i, frames - 1 - i) / (double)fadeFrames);
+                samples[i] = (float)(Math.Sin(2 * Math.PI * frequency * i / rate) * 32767 * volume * envelope);
+            }
+
+            var wav = new WavData(rate, 1, frames, samples, WavEncoding.Lin16);
+            AudioPlayback.Play(wav);
+        });
     }
 
     // ---- 初始化 ----

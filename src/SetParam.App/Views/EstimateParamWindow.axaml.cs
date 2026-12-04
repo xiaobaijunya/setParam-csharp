@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -122,6 +124,7 @@ public partial class EstimateParamWindow : Window
     public event EventHandler? EditOvlPatternRequested;
 
     private readonly Dictionary<TextBox, string> _lastValidText = [];
+    private readonly EstimateParamState? _persisted;
     private EstimateParamSnapshot? _snapshot;
     private bool _loading;
     private bool _resultAssigned;
@@ -133,14 +136,23 @@ public partial class EstimateParamWindow : Window
 
     public EstimateParamWindow(int undo)
     {
+        // B4：先加载上次保存的工具设置，控件初始化后回填（文件缺失/损坏时静默用默认值）。
+        _persisted = EstimateParamStore.LoadOrNull();
         InitializeComponent();
         SetParam.App.Localization.LocalizationService.Apply(this);
         Undo = undo == 0 ? 0 : 1;
+        ApplyStateToProperties(_persisted);
         WireEvents();
         ApplyPropertiesToUi();
 
         // 进入窗口时的值（调用方可能在构造后才改 public 属性，所以等到真正打开再快照）。
-        Opened += (_, _) => _snapshot ??= CaptureState();
+        // 持久化值在 Opened 再回填一次，确保它优先于调用方传入的默认值。
+        Opened += (_, _) =>
+        {
+            ApplyStateToProperties(_persisted);
+            ApplyPropertiesToUi();
+            _snapshot ??= CaptureState();
+        };
     }
 
     /// <summary>把当前 public 属性重新灌入界面（属性在构造后修改时，在 ShowDialog 前调用）。</summary>
@@ -205,7 +217,117 @@ public partial class EstimateParamWindow : Window
             RestoreState(snapshot);
         }
 
+        // 关闭时把当前控件值落盘（Cancel 时保存的是进入窗口时的值，等价于文件内容不变）。
+        EstimateParamStore.Save(new EstimateParamState
+        {
+            FrameLength = FrameLength,
+            PreEmphasis = PreEmphasis,
+            WindowLength = WindowLength,
+            WindowType = WindowType,
+            HpfPattern = HpfPattern,
+            LpfPattern = LpfPattern,
+            UttHigh = UttHigh,
+            UttLengthSec = UttLengthSec,
+            UttKeep = UttKeep,
+            UttLow = UttLow,
+            VLow = VLow,
+            SilLengthSec = SilLengthSec,
+            MinConsonant = MinConsonant,
+            OvlRatio = OvlRatio,
+            EstimateS = EstimateS,
+            EstimateE = EstimateE,
+            EstimateC = EstimateC,
+            EstimateP = EstimateP,
+            EstimateO = EstimateO,
+            PreEstimateParam = PreEstimateParam,
+        });
+
         base.OnClosing(e);
+    }
+
+    /// <summary>
+    /// 把持久化的设置灌入 public 属性；非法/越界值保留当前默认值。
+    /// 采样数（uttLength/silLength）是派生值，按当前帧长重新计算，不落盘。
+    /// </summary>
+    private void ApplyStateToProperties(EstimateParamState? state)
+    {
+        if (state is null)
+        {
+            return;
+        }
+
+        if (IsDoubleText(state.FrameLength) && ParseDouble(state.FrameLength) > 0)
+        {
+            FrameLength = state.FrameLength;
+        }
+
+        if (IsDoubleText(state.PreEmphasis))
+        {
+            PreEmphasis = state.PreEmphasis;
+        }
+
+        if (IsDoubleText(state.WindowLength))
+        {
+            WindowLength = state.WindowLength;
+        }
+
+        if (state.WindowType is "Hamming" or "Hanning" or "Bartlett" or "Blackman" or "Rectangle")
+        {
+            WindowType = state.WindowType;
+        }
+
+        HpfPattern = state.HpfPattern ?? HpfPattern;
+        LpfPattern = state.LpfPattern ?? LpfPattern;
+
+        if (IsDoubleText(state.UttHigh))
+        {
+            UttHigh = state.UttHigh;
+        }
+
+        if (IsDoubleText(state.UttLengthSec) && Sec2Samp(state.UttLengthSec, FrameLength) >= 0)
+        {
+            UttLengthSec = state.UttLengthSec;
+        }
+
+        if (IsDoubleText(state.UttKeep))
+        {
+            UttKeep = state.UttKeep;
+        }
+
+        if (IsDoubleText(state.UttLow))
+        {
+            UttLow = state.UttLow;
+        }
+
+        if (IsDoubleText(state.VLow))
+        {
+            VLow = state.VLow;
+        }
+
+        if (IsDoubleText(state.SilLengthSec) && Sec2Samp(state.SilLengthSec, FrameLength) >= 0)
+        {
+            SilLengthSec = state.SilLengthSec;
+        }
+
+        if (IsDoubleText(state.MinConsonant))
+        {
+            MinConsonant = state.MinConsonant;
+        }
+
+        if (IsDoubleText(state.OvlRatio))
+        {
+            OvlRatio = state.OvlRatio;
+        }
+
+        EstimateS = state.EstimateS != 0 ? 1 : 0;
+        EstimateE = state.EstimateE != 0 ? 1 : 0;
+        EstimateC = state.EstimateC != 0 ? 1 : 0;
+        EstimateP = state.EstimateP != 0 ? 1 : 0;
+        EstimateO = state.EstimateO != 0 ? 1 : 0;
+        PreEstimateParam = state.PreEstimateParam != 0 ? 1 : 0;
+
+        UttLengthSamples = Sec2Samp(UttLengthSec, FrameLength);
+        SilLengthSamples = Sec2Samp(SilLengthSec, FrameLength);
     }
 
     private void OnApplyAll(object? sender, RoutedEventArgs e) => Finish(EstimateParamAction.ApplyAll);
@@ -637,6 +759,125 @@ public partial class EstimateParamWindow : Window
 
     private static double ParseDouble(string text)
         => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
+}
+
+/// <summary>
+/// “パラメータの自動推定”的持久化内容（旧版 estimate(...) / power(...) 中用户可编辑的部分）。
+/// estimate(uttLength)/power(silLength) 等派生采样数、undo、appname 不落盘。
+/// </summary>
+internal sealed class EstimateParamState
+{
+    public string FrameLength { get; set; } = "0.002";
+
+    public string PreEmphasis { get; set; } = "0.97";
+
+    public string WindowLength { get; set; } = "0.01";
+
+    public string WindowType { get; set; } = "Hanning";
+
+    public string HpfPattern { get; set; } = string.Empty;
+
+    public string LpfPattern { get; set; } = string.Empty;
+
+    public string UttHigh { get; set; } = "28";
+
+    public string UttLengthSec { get; set; } = "0.05";
+
+    public string UttKeep { get; set; } = "5";
+
+    public string UttLow { get; set; } = "28";
+
+    public string VLow { get; set; } = "40";
+
+    public string SilLengthSec { get; set; } = "0.0";
+
+    public string MinConsonant { get; set; } = "0.001";
+
+    public string OvlRatio { get; set; } = "0.4";
+
+    public int EstimateS { get; set; } = 1;
+
+    public int EstimateE { get; set; } = 1;
+
+    public int EstimateC { get; set; } = 1;
+
+    public int EstimateP { get; set; } = 1;
+
+    public int EstimateO { get; set; } = 1;
+
+    public int PreEstimateParam { get; set; } = 1;
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(EstimateParamState))]
+internal partial class EstimateParamJsonContext : JsonSerializerContext
+{
+}
+
+/// <summary>estimateparam.json 的读写：文件缺失/损坏时返回 null（保留默认值），写盘失败不抛给 UI。</summary>
+internal static class EstimateParamStore
+{
+    public static string DefaultPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "setParam",
+        "estimateparam.json");
+
+    public static EstimateParamState? LoadOrNull(string? path = null)
+    {
+        path ??= DefaultPath;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize(File.ReadAllText(path), EstimateParamJsonContext.Default.EstimateParamState);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static bool Save(EstimateParamState state, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        path ??= DefaultPath;
+        var temp = path + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(temp, JsonSerializer.Serialize(state, EstimateParamJsonContext.Default.EstimateParamState));
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                // 清不掉临时文件不影响主流程。
+            }
+
+            return false;
+        }
+    }
 }
 
 // INTEGRATION: 构造函数签名

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -14,6 +16,7 @@ namespace SetParam.App.Views;
 public partial class UttTimingWindow : Window
 {
     private readonly Dictionary<TextBox, string> _lastValidText = [];
+    private readonly UttTimingState? _persisted;
     private bool _loading;
 
     private string _snapshotClickWav = string.Empty;
@@ -41,13 +44,18 @@ public partial class UttTimingWindow : Window
 
     public UttTimingWindow()
     {
+        // B4：先加载上次保存的工具设置，控件初始化后回填（文件缺失/损坏时静默用默认值）。
+        _persisted = UttTimingStore.LoadOrNull();
         InitializeComponent();
         SetParam.App.Localization.LocalizationService.Apply(this);
+        ApplyStateToProperties(_persisted);
         WireEvents();
         ApplyPropertiesToUi();
         CaptureSnapshot();
         Opened += (_, _) =>
         {
+            // 调用方可能在构造后覆写 public 属性；持久化值优先，真正恢复上次使用的设置。
+            ApplyStateToProperties(_persisted);
             ApplyPropertiesToUi();
             CaptureSnapshot();
         };
@@ -93,6 +101,42 @@ public partial class UttTimingWindow : Window
         }
 
         base.OnKeyDown(e);
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        // 关闭时把当前控件值落盘；写盘失败不影响关窗。
+        UttTimingStore.Save(new UttTimingState
+        {
+            Tempo = Tempo,
+            PreCount = PreCount,
+            Mix = Mix,
+        });
+        base.OnClosing(e);
+    }
+
+    /// <summary>把持久化的设置灌入 public 属性；越界/非法值保留当前默认值。</summary>
+    private void ApplyStateToProperties(UttTimingState? state)
+    {
+        if (state is null)
+        {
+            return;
+        }
+
+        if (TryParseInteger(state.Tempo, out var tempo) && tempo > 0)
+        {
+            Tempo = state.Tempo;
+        }
+
+        if (TryParseInteger(state.PreCount, out _))
+        {
+            PreCount = state.PreCount;
+        }
+
+        if (double.IsFinite(state.Mix))
+        {
+            Mix = Math.Clamp(Math.Round(state.Mix, 1), 0, 1);
+        }
     }
 
     // ---- 事件 ----
@@ -327,6 +371,91 @@ public partial class UttTimingWindow : Window
         catch
         {
             return null;
+        }
+    }
+}
+
+/// <summary>
+/// “先行发声检查播放”的持久化内容（旧版 uttTiming(tempo/preCount/mix)）。
+/// clickWav 是文件路径，按 B4 约定不落盘，仍由主窗口在会话内维护。
+/// </summary>
+internal sealed class UttTimingState
+{
+    public string Tempo { get; set; } = "100";
+
+    public string PreCount { get; set; } = "3";
+
+    public double Mix { get; set; } = 0.5;
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(UttTimingState))]
+internal partial class UttTimingJsonContext : JsonSerializerContext
+{
+}
+
+/// <summary>utttiming.json 的读写：文件缺失/损坏时返回 null（保留默认值），写盘失败不抛给 UI。</summary>
+internal static class UttTimingStore
+{
+    public static string DefaultPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "setParam",
+        "utttiming.json");
+
+    public static UttTimingState? LoadOrNull(string? path = null)
+    {
+        path ??= DefaultPath;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize(File.ReadAllText(path), UttTimingJsonContext.Default.UttTimingState);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static bool Save(UttTimingState state, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        path ??= DefaultPath;
+        var temp = path + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(temp, JsonSerializer.Serialize(state, UttTimingJsonContext.Default.UttTimingState));
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                // 清不掉临时文件不影响主流程。
+            }
+
+            return false;
         }
     }
 }
