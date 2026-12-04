@@ -3197,6 +3197,14 @@ public partial class MainWindow : Window
                     OpenSearch();
                     e.Handled = true;
                     return;
+                case Key.G:
+                    DoSearch(_keyword, forward: !shift, _searchMatch == "sub");
+                    e.Handled = true;
+                    return;
+                case Key.N:
+                    DoSearch(_keyword, forward: !shift, _searchMatch == "sub");
+                    e.Handled = true;
+                    return;
                 case Key.M:
                     OpenChangeCell();
                     e.Handled = true;
