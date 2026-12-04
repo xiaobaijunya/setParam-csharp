@@ -90,6 +90,9 @@ public sealed class ParamCanvas : Control
     /// <summary>闁哄唲鍛暭 setP闁?=闁衡偓?P 闁哄啳娉涢崣鍓р偓鐟板暙瀵剟寮幏宀€顎€闂傚懎楠忕槐?=闁稿繗娉涢悾鐘诲矗閸屾稒娈剁紓浣圭箓椤曨喗鎷呭鍥╂瀭濞戞挸绉磋ぐ澶愬Υ?/summary>
     public bool SetP { get; set; } = true;
 
+    /// <summary>Old setE: true = right blank as positive (from file end); false = negative (from S).</summary>
+    public bool SetE { get; set; } = true;
+
     public ParamKind? FollowKind { get; set; }
 
     /// <summary>旧版 v(minusO)：O 允许为负。</summary>
@@ -1040,7 +1043,7 @@ public sealed class ParamCanvas : Control
             LinkAllParams = linkAll,
         });
 
-        WriteValues(result, _entry.E.Value >= 0);
+        WriteValues(result, SetE);
         EntryValuesChanged?.Invoke();
         InvalidateVisual();
     }

@@ -69,6 +69,8 @@ public partial class MainWindow : Window
     private readonly string?[] _playRangeEnd = [null, null, null, null, null];
     private double _alpha = 1;
     private MenuItem? _scaleMenu;
+    private MenuItem? _ePositiveItem;
+    private MenuItem? _eNegativeItem;
     private MenuItem? _recentFoldersMenu;
     private MenuItem? _recentParentsMenu;
     private MenuItem? _undoItem;
@@ -292,8 +294,12 @@ public partial class MainWindow : Window
             value => Canvas.ClickPlayRangeMode = value));
         options.Items.Add(mouse);
         var eMenu = new MenuItem { Header = "Notation of Right Blank Parameter" };
-        eMenu.Items.Add(RadioItem("From the End of File (Positive value, UTAU v0.2.43 and before only accepts this)", true, () => { }, eMenu));
-        eMenu.Items.Add(RadioItem("From the Left Blank (Negative value, available for UTAU v0.2.45beta and later)", false, () => { }, eMenu));
+        _ePositiveItem = RadioItem("From the End of File (Positive value, UTAU v0.2.43 and before only accepts this)", Canvas.SetE,
+            () => ChangeENotation(true), eMenu);
+        _eNegativeItem = RadioItem("From the Left Blank (Negative value, available for UTAU v0.2.45beta and later)", !Canvas.SetE,
+            () => ChangeENotation(false), eMenu);
+        eMenu.Items.Add(_ePositiveItem);
+        eMenu.Items.Add(_eNegativeItem);
         options.Items.Add(eMenu);
         options.Items.Add(new Separator());
         options.Items.Add(CommandItem("Utterance Timing Check Settings", OpenUttTiming));
@@ -367,6 +373,138 @@ public partial class MainWindow : Window
         RebuildRecentMenus();
         UpdateUndoMenu();
         LocalizationService.ApplyTo(menu);
+    }
+
+    private void SyncENotationChecks()
+    {
+        if (_ePositiveItem is not null)
+        {
+            _ePositiveItem.IsChecked = Canvas.SetE;
+        }
+
+        if (_eNegativeItem is not null)
+        {
+            _eNegativeItem.IsChecked = !Canvas.SetE;
+        }
+    }
+
+    /// <summary>
+    /// 旧版 <c>changeE</c>：切换右空白的正/负记法，并在必要时把已有 E 值换算过去。
+    /// choice：0 = 保持绝对位置只改写法；1 = 只变符号（位置跟着变）；2 = 不转换。
+    /// </summary>
+    private async void ChangeENotation(bool positive)
+    {
+        if (_currentSet is null)
+        {
+            Canvas.SetE = positive;
+            SyncENotationChecks();
+            return;
+        }
+
+        // 需要换符号的条目：切到正数时找负值，切到负数时找正值。空栏和 0 不参与。
+        var targets = _currentSet.File.Entries
+            .Where(entry => !entry.E.IsEmpty && (positive ? entry.E.Value < 0 : entry.E.Value > 0))
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            Canvas.SetE = positive;
+            SyncENotationChecks();
+            return;
+        }
+
+        var choice = await ChangeEDialog.ShowAsync(this, positive);
+        if (choice == 2)
+        {
+            // Not Change：恢复菜单勾选，不改任何数据。
+            SyncENotationChecks();
+            return;
+        }
+
+        var lengths = new Dictionary<string, double?>(StringComparer.OrdinalIgnoreCase);
+        var planned = new List<(OtoEntry Entry, double Value)>();
+        var skipped = 0;
+
+        foreach (var entry in targets)
+        {
+            if (choice == 1)
+            {
+                planned.Add((entry, -entry.E.Value));
+                continue;
+            }
+
+            var length = WavLengthFor(entry, lengths);
+            if (length is null || length <= 0)
+            {
+                skipped++;
+                continue;
+            }
+
+            var s = entry.S.Value / 1000d;
+            var eAbsolute = entry.E.Value >= 0
+                ? length.Value - (entry.E.Value / 1000d)
+                : s + (entry.E.Value / -1000d);
+
+            var raw = positive
+                ? (length.Value - eAbsolute) * 1000d
+                : (s - eAbsolute) * 1000d;
+
+            // 正数记法不能是负值；负数记法保持 <= 0，避免写出与记法相反的值。
+            raw = positive ? Math.Max(raw, 0) : Math.Min(raw, 0);
+            planned.Add((entry, raw));
+        }
+
+        if (planned.Count == 0)
+        {
+            Canvas.SetE = positive;
+            SyncENotationChecks();
+            SetStatus(T("right blank values were not changed because the wav files could not be read."));
+            return;
+        }
+
+        PushUndo();
+        foreach (var (entry, raw) in planned)
+        {
+            entry.E = OtoValue.FromValue(OtoMath.Cut3(raw));
+        }
+
+        Canvas.SetE = positive;
+        SyncENotationChecks();
+        ParamTable.Refresh();
+        Canvas.RefreshEntry();
+        SetDirty(true);
+
+        SetStatus(skipped == 0
+            ? T("converted {0} right blank value(s).", planned.Count)
+            : T("converted {0} right blank value(s). {1} skipped (wav not found).", planned.Count, skipped));
+    }
+
+    private double? WavLengthFor(OtoEntry entry, Dictionary<string, double?> cache)
+    {
+        var directory = _currentSet?.Directory;
+        if (string.IsNullOrEmpty(directory))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(directory, entry.FileName);
+        if (cache.TryGetValue(path, out var cached))
+        {
+            return cached;
+        }
+
+        double? length = null;
+        try
+        {
+            length = WavDecoder.Read(path).DurationSeconds;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            length = null;
+        }
+
+        cache[path] = length;
+        return length;
     }
 
     private void SelectLanguage(AppLanguage language)

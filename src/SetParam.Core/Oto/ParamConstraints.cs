@@ -11,8 +11,8 @@ public enum ParamKind
 }
 
 /// <summary>
-/// 一行的参数（秒，绝对位置）。E 是绝对时间；<see cref="EIsRelativeToS"/> 表示旧版 U 里的 E&lt;0
-/// （E 相对 S 的写法），移动 S 时 E 要跟着走。
+/// 一行的参数（秒，绝对位置）。E 是绝对时间；<see cref="EIsRelativeToS"/> 只表示 oto 里的 E&lt;0
+/// （相对 S 的写法），默认约束下移动 S 时绝对右边界保持不动，写回时再按 E = S - Eabs 重算数值。
 /// </summary>
 public readonly record struct ParamValues(
     double S,
@@ -81,7 +81,7 @@ public static class ParamConstraints
         {
             // 旧版默认 setS=1：S 移动时 C/P/O（相对 S 的偏移）跟着走，正 E（距末尾）保持不动。
             // 这正是“其它线跟随 S”，而不是把整块（含 E）刚性平移。
-            ParamKind.S => MoveWholeS(values, newSeconds, length, options.MoveSMovesOthers),
+            ParamKind.S => MoveWholeS(values, newSeconds, length, options),
             ParamKind.E => MoveE(values, newSeconds, options, length),
             ParamKind.O => MoveO(values, newSeconds, options, length),
             ParamKind.P => MoveP(values, newSeconds, length),
@@ -147,26 +147,66 @@ public static class ParamConstraints
         return result;
     }
 
-    private static ParamValues MoveWholeS(ParamValues v, double newS, double length, bool moveOthers)
+    private static ParamValues MoveWholeS(
+        ParamValues v,
+        double newS,
+        double length,
+        ParamConstraintOptions options)
     {
         var oldS = v.S;
-        var relativeE = v.E - oldS;
-        var maxS = Math.Max(length - Math.Max(relativeE, 0), 0);
-        var s = Math.Clamp(newS, 0, Math.Min(maxS, length));
-        var delta = s - oldS;
 
-        // 旧版 setS=1（默认，moveOthers=false）：S 变时其它数值改、绝对位置不变；
-        // setS=0（moveOthers=true）：其它数值不变，整块跟着 S 平移。
-        return v with
+        // setS=0（MoveSMovesOthers=true）：其它数值不变，整块跟着 S 平移。
+        // 这里 E 也一起平移；负 E 的原始数值（S-E 的偏移）保持不变，绝对右边界随块移动。
+        if (options.MoveSMovesOthers)
         {
-            S = s,
-            C = moveOthers ? Math.Clamp(v.C + delta, 0, length) : v.C,
-            P = moveOthers ? Math.Clamp(v.P + delta, 0, length) : v.P,
-            O = moveOthers ? Math.Clamp(v.O + delta, 0, length) : v.O,
-            E = v.EIsRelativeToS
-                ? Math.Clamp(v.E + delta, 0, length)
-                : Math.Clamp(v.E, 0, length),
-        };
+            var lowest = Math.Min(Math.Min(v.S, v.P), Math.Min(v.C, v.E));
+            var highest = Math.Max(Math.Max(v.S, v.O), Math.Max(v.P, Math.Max(v.C, v.E)));
+            var floor = options.AllowNegativeO ? -length : 0;
+            var minDelta = Math.Max(-lowest, floor - v.O);
+            var maxDelta = length - highest;
+            var delta = Math.Clamp(newS, 0, length) - oldS;
+            delta = Math.Clamp(delta, Math.Min(minDelta, maxDelta), Math.Max(minDelta, maxDelta));
+
+            return v with
+            {
+                S = Math.Clamp(v.S + delta, 0, length),
+                C = Math.Clamp(v.C + delta, 0, length),
+                P = Math.Clamp(v.P + delta, 0, length),
+                O = Math.Clamp(v.O + delta, floor, length),
+                E = Math.Clamp(v.E + delta, 0, length),
+            };
+        }
+
+        // setS=1（默认）：其它参数在 wav 里的绝对位置不变，只重算数值。
+        // E 始终是绝对时间：正 E（距末尾）和负 E（相对 S 记法）都不能被 S 平移；
+        // 负 E 写回 oto 时由 WriteValues 按 E = S - Eabs 重算，所以数值会随 S 改变。
+        var target = Math.Clamp(newS, 0, length);
+        var e = Math.Clamp(v.E, 0, length);
+        var o = v.O;
+        var p = v.P;
+        var c = v.C;
+        var constrainO = !options.AllowNegativeO;
+
+        if (options.PushOthers)
+        {
+            // blankBroom=true：S 向右越过谁，就把谁推到 S（只推原本在 S 右边、被越过的）。
+            if (constrainO && o >= oldS && target > o) o = target;
+            if (p >= oldS && target > p) p = target;
+            if (c >= oldS && target > c) c = target;
+            if (e >= oldS && target > e) e = target;
+        }
+        else
+        {
+            // blankBroom=false：被右侧最近的参数挡住。
+            var limit = target;
+            if (constrainO && o >= oldS) limit = Math.Min(limit, o);
+            if (p >= oldS) limit = Math.Min(limit, p);
+            if (c >= oldS) limit = Math.Min(limit, c);
+            if (e >= oldS) limit = Math.Min(limit, e);
+            target = Math.Clamp(limit, 0, length);
+        }
+
+        return v with { S = target, O = o, P = p, C = c, E = e };
     }
 
     private static ParamValues MoveE(ParamValues v, double newE, ParamConstraintOptions options, double length)
