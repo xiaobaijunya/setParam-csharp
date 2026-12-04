@@ -65,6 +65,12 @@ public partial class CutWavWindow : Window
             return;
         }
 
+        // 已经回退到合法值时不再重设，避免 TextChanged 递归；也绝不把空串/0 静默留作结果。
+        if (text == lastValid || lastValid.Length == 0)
+        {
+            return;
+        }
+
         box.Text = lastValid;
         box.CaretIndex = lastValid.Length;
     }
@@ -123,7 +129,9 @@ public partial class CutWavWindow : Window
             return false;
         }
 
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        // "NaN" / "Infinity" / 溢出的 "1e999" 都能被 TryParse 接受，但不是可用数值。
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value);
     }
 }
 

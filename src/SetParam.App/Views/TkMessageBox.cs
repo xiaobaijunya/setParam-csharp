@@ -96,8 +96,14 @@ public static class TkMessageBox
         LocalizationService.Apply(dialog);
         if (owner is null)
         {
+            // 没有 owner 时 ShowDialog 不可用，但也不能 Show() 完立刻 return false ——
+            // 那会让调用方以为用户已经点了 No，而对话框其实还浮在屏幕上。
+            // 这里等待 Closed 事件，返回用户实际按下的按钮结果。
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            dialog.Closed += (_, _) => closed.TrySetResult(true);
             dialog.Show();
-            return false;
+            await closed.Task;
+            return result;
         }
 
         await dialog.ShowDialog(owner);

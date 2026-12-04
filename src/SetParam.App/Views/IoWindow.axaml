@@ -107,6 +107,14 @@
             <TextBlock Classes="red" Text="* I recommend you keep default values." />
             <TextBlock Classes="red" Text="* Especially, DirectSound is unstable on Snack-lib. of Japanese Windows." />
             <TextBlock Classes="red" Text="* Modifications are not applied untill pressing 'Apply' or 'OK' button." />
+            <!--
+                已知缺陷（需要真实音频后端才能真正修复）：本构建没有接入音频设备枚举，
+                输入/输出设备列表恒为空、下面的增益/缓冲值也不会作用到任何设备。
+                这里明确写出来，而不是让窗口看起来“可以选择设备”。
+                没有对应的 LocalizationService key，按约定保留英文常量。
+            -->
+            <TextBlock Classes="red"
+                       Text="* No audio device list is available in this build (audio backend not implemented)." />
             <TextBlock Classes="red" Text="" MinHeight="16" />
         </StackPanel>
     </StackPanel>

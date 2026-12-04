@@ -106,10 +106,12 @@ public partial class SynTestWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         // 旧版：bind $synWindow <Escape> "destroy $synWindow"。
+        // 窗口没有任何确认按钮，Escape/标题栏 X 都只关窗、不回滚；
+        // ShowDialog<bool> 的返回值语义是“已确认”，所以这里必须返回 false。
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close(true);
+            Close(false);
             return;
         }
 
@@ -168,11 +170,11 @@ public partial class SynTestWindow : Window
             SynOctave = OctaveCombo.SelectedItem is int value ? value : DefaultOctave;
         };
 
-        AttachFreeText(CSpeedBox, text => SynCSpeed = text);
+        AttachDoubleText(CSpeedBox, text => SynCSpeed = text);
         AttachDoubleText(LengthBox, text => SynLength = text);
-        AttachFreeText(VolumeBox, text => SynVolume = text);
+        AttachDoubleText(VolumeBox, text => SynVolume = text);
         AttachFreeText(FlagBox, text => SynFlag = text);
-        AttachFreeText(ModBox, text => SynMod = text);
+        AttachDoubleText(ModBox, text => SynMod = text);
     }
 
     private void BuildOptionMenus()
@@ -214,11 +216,17 @@ public partial class SynTestWindow : Window
             var text = box.Text ?? string.Empty;
             if (!IsDoubleText(text))
             {
+                var last = _lastValidText.TryGetValue(box, out var valid) && valid.Length > 0 ? valid : "0";
+                if (text == last)
+                {
+                    return;
+                }
+
                 _loading = true;
                 try
                 {
-                    box.Text = _lastValidText.GetValueOrDefault(box, string.Empty);
-                    box.CaretIndex = box.Text?.Length ?? 0;
+                    box.Text = last;
+                    box.CaretIndex = last.Length;
                 }
                 finally
                 {
@@ -266,7 +274,10 @@ public partial class SynTestWindow : Window
             return false;
         }
 
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        // double.TryParse 会接受 "NaN"/"Infinity"/"1e999"（溢出为 ∞），
+        // 这些值喂给 resampler 会得到非法参数，必须当作非法输入。
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value);
     }
 
     private static void SelectItem(ComboBox combo, object value)
@@ -319,6 +330,8 @@ public partial class SynTestWindow : Window
 //   v(synEngine) 默认按 c:/Program Files (x86)/UTAU/resampler.exe → c:/Program Files/UTAU/resampler.exe
 //   → "指定なし" 探测；f0(synTone)="C"；f0(synOctave)=4；
 //   v(synCSpeed)="100"；v(synLength)="1000"；v(synVolume)="100"；v(synFlag)=""；v(synMod)="0"。
-// 无 OK / Apply / Cancel。ShowDialog<bool> 只在 Escape 时返回 true；所有值随输入实时更新到 public 属性，
-// 关闭窗口后直接读取 SynEngine / SynTone / SynOctave / SynCSpeed / SynLength / SynVolume / SynFlag / SynMod。
+// 无 OK / Apply / Cancel。ShowDialog<bool> 在 Escape / 标题栏 X 都返回 false（不会“假装确认”）；
+// 所有值随输入实时更新到 public 属性，关闭窗口后直接读取 SynEngine / SynTone / SynOctave /
+// SynCSpeed / SynLength / SynVolume / SynFlag / SynMod。CSpeed / Length / Volume / Mod 与 Length 一样做
+// double 校验（NaN / ∞ / 空串都会被拒），Flag 保持自由文本。
 // 标题栏 X / Escape 均不回滚（旧版 destroy 语义）。读取属性写回全局量即可。

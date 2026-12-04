@@ -60,6 +60,11 @@ public partial class ChangeZoomWindow : Window
 
     private void RevertToLastValid()
     {
+        if ((RateEntry.Text ?? string.Empty) == _lastValidText)
+        {
+            return;
+        }
+
         _loading = true;
         try
         {
@@ -136,7 +141,9 @@ public partial class ChangeZoomWindow : Window
             return false;
         }
 
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        // "NaN" / "Infinity" / 溢出的 "1e999" 都能被 TryParse 接受，但不是可用数值。
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value);
     }
 
     private static string FormatRate(double value)

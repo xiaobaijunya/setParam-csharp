@@ -181,11 +181,17 @@ public partial class BpmWindow : Window
             var text = box.Text ?? string.Empty;
             if (!IsDoubleText(text))
             {
+                var last = _lastValidText.TryGetValue(box, out var valid) && valid.Length > 0 ? valid : "0";
+                if (text == last)
+                {
+                    return;
+                }
+
                 _loading = true;
                 try
                 {
-                    box.Text = _lastValidText.GetValueOrDefault(box, string.Empty);
-                    box.CaretIndex = box.Text?.Length ?? 0;
+                    box.Text = last;
+                    box.CaretIndex = last.Length;
                 }
                 finally
                 {
@@ -228,7 +234,9 @@ public partial class BpmWindow : Window
             return false;
         }
 
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        // "NaN" / "Infinity" / 溢出的 "1e999" 都能被 TryParse 接受，但不是可用数值。
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value);
     }
 }
 

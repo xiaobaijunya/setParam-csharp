@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using SetParam.App.Localization;
 using SetParam.App.Views;
 using SetParam.Core.Settings;
 
@@ -64,6 +65,12 @@ public partial class SettingsWindow : Window
     /// <summary>主窗口共享的设置对象；OK 时写回，Cancel 时恢复为进入窗口时的快照。</summary>
     public SetParamSettings Settings { get; private set; } = new();
 
+    /// <summary>
+    /// Apply 成功提交（内存 + 落盘）后触发。主窗口应订阅本事件立刻调用 ApplySettings()，
+    /// 而不是只依赖 ShowDialog 返回值 —— 否则 Apply 对当前界面毫无效果。
+    /// </summary>
+    public event EventHandler? SettingsApplied;
+
     private static readonly string[] ToneNames =
         ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -109,11 +116,12 @@ public partial class SettingsWindow : Window
     // ---- 事件：OK / Apply / Cancel ----
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        // 旧版：bind $swindow <Escape> "destroy $swindow" —— 只关窗，不还原参数。
+        // 旧版 Esc 只 destroy $swindow（不回滚）。但 Settings 是主窗口共享的同一对象，
+        // Apply 过的值会残留，所以 Esc 走与 Cancel 完全相同的回滚路径。
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close(false);
+            CancelAndClose();
             return;
         }
 
@@ -122,13 +130,42 @@ public partial class SettingsWindow : Window
 
     private void OnOk(object? sender, RoutedEventArgs e)
     {
-        Commit();
+        if (!TryCommit(out var error))
+        {
+            _ = TkMessageBox.ShowAsync(this, error, LocalizationService.T("Error"));
+            return;
+        }
+
         Close(true);
     }
 
-    private void OnApply(object? sender, RoutedEventArgs e) => Commit();
+    private void OnApply(object? sender, RoutedEventArgs e)
+    {
+        if (!TryCommit(out var error))
+        {
+            _ = TkMessageBox.ShowAsync(this, error, LocalizationService.T("Error"));
+            return;
+        }
 
-    private void OnCancel(object? sender, RoutedEventArgs e)
+        try
+        {
+            SettingsStore.Save(Settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _ = TkMessageBox.ShowAsync(this, ex.Message, LocalizationService.T("Error"));
+            return;
+        }
+
+        // Apply 已提交：把快照推进到当前值，之后 Cancel / Esc 只回滚到上一次 Apply 的状态。
+        CopySettings(Settings, _settingsBackup);
+        CaptureUiState();
+        SettingsApplied?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnCancel(object? sender, RoutedEventArgs e) => CancelAndClose();
+
+    private void CancelAndClose()
     {
         RestoreUiState();
         CopySettings(_settingsBackup, Settings);
@@ -403,11 +440,107 @@ public partial class SettingsWindow : Window
         TgtF0Color = TgtF0ColorText.Text ?? TgtF0Color;
     }
 
-    private void Commit()
+    /// <summary>校验界面值并提交到 <see cref="Settings"/>；不合法时不改动任何设置。</summary>
+    private bool TryCommit(out string error)
     {
         CaptureFromUi();
+        if (!TryValidate(out error))
+        {
+            return false;
+        }
+
         ComputeDerived();
         SyncSettings();
+        return true;
+    }
+
+    /// <summary>
+    /// Submit 前校验（旧版 setParam 各 -validatecommand 的合并 + 跨字段约束）。
+    /// 不合法时返回具体是哪一项，调用方负责弹窗并且不关窗。
+    /// </summary>
+    private bool TryValidate(out string error)
+    {
+        // Waveform
+        if (WaveScale is < 0 or > 32768)
+        {
+            error = "Waveform Scale must be between 0 and 32768.";
+            return false;
+        }
+
+        if (SampleRate <= 0)
+        {
+            error = "Sample Rate must be greater than 0.";
+            return false;
+        }
+
+        // Spectrum
+        if (FftLen <= 0)
+        {
+            error = "FFT Length must be greater than 0.";
+            return false;
+        }
+
+        if (!InRange(WinLen, 1, FftLen))
+        {
+            error = FormattableString.Invariant(
+                $"Spectrum Window Length must be between 1 and the FFT Length ({FftLen}).");
+            return false;
+        }
+
+        var topFrequencyLimit = SampleRate / 2.0;
+        if (!double.IsFinite(TopFr) || TopFr <= 0 || TopFr > topFrequencyLimit)
+        {
+            error = FormattableString.Invariant(
+                $"Top Frequency must be greater than 0 and not greater than {topFrequencyLimit:0.##########}.");
+            return false;
+        }
+
+        if (!InRange(Preemph, 0, 1))
+        {
+            error = "Spectrum Pre-Emphasis must be between 0 and 1.";
+            return false;
+        }
+
+        // F0
+        if (!double.IsFinite(F0Min) || !double.IsFinite(F0Max) || F0Min < 0 || F0Min >= F0Max)
+        {
+            error = "F0 Min must be greater than or equal to 0 and less than F0 Max.";
+            return false;
+        }
+
+        if (!IsPositive(F0FrameLength))
+        {
+            error = "F0 Frame Length must be greater than 0.";
+            return false;
+        }
+
+        if (!IsPositive(F0WindowLength))
+        {
+            error = "F0 Window Length must be greater than 0.";
+            return false;
+        }
+
+        // Power
+        if (!IsPositive(PowerFrameLength))
+        {
+            error = "Power Frame Length must be greater than 0.";
+            return false;
+        }
+
+        if (!IsPositive(PowerWindowLength))
+        {
+            error = "Power Window Length must be greater than 0.";
+            return false;
+        }
+
+        if (!InRange(PowerPreemphasis, 0, 1))
+        {
+            error = "Power Pre-Emphasis must be between 0 and 1.";
+            return false;
+        }
+
+        error = string.Empty;
+        return true;
     }
 
     private void ComputeDerived()
@@ -422,7 +555,8 @@ public partial class SettingsWindow : Window
         Settings.Waveform.Scale = WaveScale;
 
         Settings.Spectrum.FftLength = FftLen;
-        Settings.Spectrum.WindowLength = (int)Math.Round(WinLen);
+        Settings.Spectrum.WindowLength = Math.Clamp(
+            (int)Math.Round(WinLen, MidpointRounding.AwayFromZero), 1, Math.Max(FftLen, 1));
         Settings.Spectrum.Window = Window;
         Settings.Spectrum.TopFrequency = TopFr;
         Settings.Spectrum.PreEmphasis = Preemph;
@@ -765,6 +899,11 @@ public partial class SettingsWindow : Window
         UpdateToneFrequencyLabels();
     }
 
+    /// <summary>
+    /// 把 <paramref name="from"/> 的全部字段逐个复制到 <paramref name="to"/>。
+    /// C# 没有 Clone，Cancel/Esc 的回滚完全依赖这里；新增设置项时必须同步补上，
+    /// 否则 Apply 过的值会残留在共享的 Settings 对象里（旧版 bug）。
+    /// </summary>
     private static void CopySettings(SetParamSettings from, SetParamSettings to)
     {
         to.Version = from.Version;
@@ -777,10 +916,15 @@ public partial class SettingsWindow : Window
 
         to.Editing.IntegerMilliseconds = from.Editing.IntegerMilliseconds;
 
-        to.Appearance.Theme = from.Appearance.Theme;
         to.Appearance.Language = from.Appearance.Language;
+        to.Appearance.Theme = from.Appearance.Theme;
         to.Appearance.TableFontSize = from.Appearance.TableFontSize;
         to.Appearance.TableRowHeight = from.Appearance.TableRowHeight;
+        to.Appearance.WaveColor = from.Appearance.WaveColor;
+        to.Appearance.PowerColor = from.Appearance.PowerColor;
+        to.Appearance.F0Color = from.Appearance.F0Color;
+        to.Appearance.ToneLineColor = from.Appearance.ToneLineColor;
+        to.Appearance.TargetF0Color = from.Appearance.TargetF0Color;
 
         to.Waveform.Scale = from.Waveform.Scale;
 
@@ -794,6 +938,8 @@ public partial class SettingsWindow : Window
         to.Spectrum.Colormap = from.Spectrum.Colormap;
 
         to.F0.Method = from.F0.Method;
+        to.F0.FrameSeconds = from.F0.FrameSeconds;
+        to.F0.WindowSeconds = from.F0.WindowSeconds;
         to.F0.MinHz = from.F0.MinHz;
         to.F0.MaxHz = from.F0.MaxHz;
         to.F0.FixRange = from.F0.FixRange;
@@ -801,6 +947,30 @@ public partial class SettingsWindow : Window
         to.F0.ShowTargetLine = from.F0.ShowTargetLine;
         to.F0.TargetHz = from.F0.TargetHz;
         to.F0.Unit = from.F0.Unit;
+
+        to.Power.FrameSeconds = from.Power.FrameSeconds;
+        to.Power.WindowSeconds = from.Power.WindowSeconds;
+        to.Power.PreEmphasis = from.Power.PreEmphasis;
+        to.Power.Window = from.Power.Window;
+        to.Power.VLow = from.Power.VLow;
+        to.Power.UttLow = from.Power.UttLow;
+        to.Power.UttHigh = from.Power.UttHigh;
+        to.Power.UttKeep = from.Power.UttKeep;
+
+        CopyList(from.RecentFolders, to.RecentFolders);
+        CopyList(from.RecentParentFolders, to.RecentParentFolders);
+    }
+
+    /// <summary>按值复制字符串列表（就地清空目标，避免两个 Settings 对象共享同一个 List 实例）。</summary>
+    private static void CopyList(List<string>? from, List<string>? to)
+    {
+        if (from is null || to is null || ReferenceEquals(from, to))
+        {
+            return;
+        }
+
+        to.Clear();
+        to.AddRange(from);
     }
 
     // ---- 小工具 ----
@@ -853,6 +1023,11 @@ public partial class SettingsWindow : Window
 
     private static string Invariant(int value) => value.ToString(CultureInfo.InvariantCulture);
 
+    private static bool IsPositive(double value) => double.IsFinite(value) && value > 0;
+
+    private static bool InRange(double value, double min, double max)
+        => double.IsFinite(value) && value >= min && value <= max;
+
     private static string Invariant(double value) => value.ToString("0.##########", CultureInfo.InvariantCulture);
 
     private static string FreqText(int value) => value > 0 ? Invariant(value) : string.Empty;
@@ -866,6 +1041,11 @@ public partial class SettingsWindow : Window
 
 // INTEGRATION: 构造函数 SettingsWindow() / SettingsWindow(SetParamSettings settings)；
 // 主窗口提供共享的 SetParamSettings（Waveform / Spectrum / F0），OK 时写回，Cancel 时恢复进入时的快照。
+// OK/Apply 前会校验（F0 Min/Max、TopFrequency ≤ sampleRate/2、WindowLength ≤ FftLength、
+// Power/Spectrum PreEmphasis ∈ [0,1]、Waveform.Scale ∈ [0,32768] 等），不合法只弹 TkMessageBox、不关窗、不改 Settings。
+// Apply = Commit + SettingsStore.Save + SettingsApplied 事件（主窗口应订阅并调用 ApplySettings()，
+// 否则 Apply 对当前界面仍无效果）；Apply 成功后回滚快照推进到当前值，Cancel/Esc 只回滚到上一次提交。
+// Esc 与 Cancel 完全同路径（RestoreUiState + CopySettings），修复“Esc 后 Apply 值残留”。
 // 其余旧版 Tcl 全局量（采样率、power、颜色、目标音、显示范围音名）通过本窗口 public 属性暴露：
 // WaveScale/SampleRate/WavColor/Cmap/TopFr/Brightness/Contrast/FftLen/WinLen/Preemph/Window/
 // PowColor/PowerFrameLength/PowerPreemphasis/PowerWindowLength/PowerWindow/

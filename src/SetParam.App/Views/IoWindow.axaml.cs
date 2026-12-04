@@ -271,7 +271,12 @@ public partial class IoWindow : Window
 
     private static void RevertToLastValid(TextBox box)
     {
-        var last = box.Tag as string ?? "0";
+        var last = box.Tag as string is { Length: > 0 } tag ? tag : "0";
+        if ((box.Text ?? string.Empty) == last)
+        {
+            return;
+        }
+
         box.Text = last;
         box.CaretIndex = last.Length;
     }
@@ -283,7 +288,9 @@ public partial class IoWindow : Window
             return false;
         }
 
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        // "NaN" / "Infinity" / 溢出的 "1e999" 都能被 TryParse 接受，但不是可用数值。
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value);
     }
 
     private static string FormatNumber(double value)
