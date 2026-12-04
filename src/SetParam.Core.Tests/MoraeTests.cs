@@ -23,6 +23,33 @@ public sealed class MoraeTests
         Assert.Equal(["ka", "ki", "ku"], Morae.Parse("kakiku"));
     }
 
+    [Theory]
+    [InlineData("na", new[] { "na" })]
+    [InlineData("n", new[] { "n" })]
+    [InlineData("ka", new[] { "ka" })]
+    [InlineData("kya", new[] { "kya" })]
+    public void Parse_RomanOnlyUppercaseNEndsMora(string input, string[] expected)
+    {
+        // 旧版 getMoraeRoman 只把 [aiueoN] 当元音；小写 n 是普通辅音（"na" 不能拆成 n/a）。
+        Assert.Equal(expected, Morae.Parse(input));
+    }
+
+    [Fact]
+    public void Parse_Mode1KeepsUnderscoreAsMora()
+    {
+        // 旧版 underScoreMode=1 不删除也不分割，'_' 在 isKana 列表里、且不在 notMora 里，
+        // 因此会成为独立的一 mora（休止）。
+        Assert.Equal(["あ", "_", "い"], Morae.Parse("あ_い", 1));
+    }
+
+    [Fact]
+    public void Parse_LongVowelMarkIsOwnMora()
+    {
+        // 旧版 notMora 不含 'ー'，所以长音符不是小字，不并入前一个 mora。
+        Assert.Equal(["あ", "ー"], Morae.Parse("あー"));
+        Assert.True(Morae.IsMora('ー'));
+    }
+
     [Fact]
     public void Parse_Mode2KeepsUnderscoreAsDelimiter()
     {

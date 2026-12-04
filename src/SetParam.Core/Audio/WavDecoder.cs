@@ -118,7 +118,7 @@ public static class WavDecoder
             pos += bytesPerSample;
         }
 
-        return new WavData(sampleRate, channels, frameCount, samples, encoding);
+        return new WavData(sampleRate, channels, frameCount, samples, encoding, bitsPerSample);
     }
 
     private static int ReadInt24LittleEndian(ReadOnlySpan<byte> bytes)

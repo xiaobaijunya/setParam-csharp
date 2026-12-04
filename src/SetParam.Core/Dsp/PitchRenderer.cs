@@ -86,19 +86,30 @@ public static class PitchRenderer
         return EstimateF0(mono, start, window, wav.SampleRate);
     }
 
-    /// <summary>按固定帧长输出整段 F0 序列（无声帧为 0），供 CV 参数推定使用。</summary>
-    public static double[] EstimateF0Series(WavData wav, double frameSeconds = 0.002, double windowSeconds = 0.02)
+    /// <summary>
+    /// 按固定帧长输出整段 F0 序列（无声帧为 0），供 CV 参数推定使用。
+    /// <paramref name="method"/> 对应设置里的 F0 算法："ESPS"/"pYIN"（默认）走既有的相关法，
+    /// "AMDF" 走平均幅度差函数；两者都用归一化自相关/AMDF 的谷值估计基频。
+    /// </summary>
+    public static double[] EstimateF0Series(
+        WavData wav,
+        double frameSeconds = 0.002,
+        double windowSeconds = 0.02,
+        string method = "pYIN")
     {
         ArgumentNullException.ThrowIfNull(wav);
         var mono = BuildMono(wav);
         var hop = Math.Max((int)Math.Round(frameSeconds * wav.SampleRate), 1);
         var window = Math.Clamp((int)Math.Round(windowSeconds * wav.SampleRate), 4, Math.Max(mono.Length, 4));
         var count = Math.Max((mono.Length + hop - 1) / hop, 1);
+        var useAmdf = string.Equals(method, "AMDF", StringComparison.OrdinalIgnoreCase);
         var values = new double[count];
         for (var frame = 0; frame < count; frame++)
         {
             var start = Math.Clamp(frame * hop, 0, Math.Max(mono.Length - window, 0));
-            values[frame] = EstimateF0(mono, start, window, wav.SampleRate);
+            values[frame] = useAmdf
+                ? EstimateF0Amdf(mono, start, window, wav.SampleRate)
+                : EstimateF0(mono, start, window, wav.SampleRate);
         }
 
         return values;
@@ -339,9 +350,15 @@ public static class PitchRenderer
             maxLag = window - 1;
         }
 
+        if (maxLag <= minLag + 1)
+        {
+            return 0;
+        }
+
+        var correlations = new double[maxLag + 1];
         var bestR = -2.0;
         var bestLag = minLag;
-        for (var lag = minLag; lag < maxLag; lag++)
+        for (var lag = minLag; lag <= maxLag; lag++)
         {
             double num = 0, den1 = 0, den2 = 0;
             var count = window - lag;
@@ -355,12 +372,7 @@ public static class PitchRenderer
             }
 
             var r = num / Math.Sqrt(Math.Max(den1 * den2, 1e-12));
-            // 取第一个足够强的相关峰，避免倍周期（octave）错误。
-            if (r >= 0.9)
-            {
-                return (double)sampleRate / lag;
-            }
-
+            correlations[lag] = r;
             if (r > bestR)
             {
                 bestR = r;
@@ -368,7 +380,86 @@ public static class PitchRenderer
             }
         }
 
+        // 取第一个足够强的局部相关峰。直接取“第一个 r>=0.9 的 lag”会因为周期的
+        // 余弦形状提前十几 sample，导致基频偏高（200Hz 测成 214Hz）。
+        for (var lag = minLag + 1; lag < maxLag; lag++)
+        {
+            if (correlations[lag] >= 0.9 &&
+                correlations[lag] >= correlations[lag - 1] &&
+                correlations[lag] > correlations[lag + 1])
+            {
+                return (double)sampleRate / lag;
+            }
+        }
+
         return bestR < 0.75 ? 0 : (double)sampleRate / bestLag;
+    }
+
+    /// <summary>
+    /// AMDF（平均幅度差函数）基频估计：找使 Σ|x[i]-x[i+lag]|/count 最小的 lag。
+    /// 只用于设置里选择 "AMDF" 时的预览/推定，实现简单但足以在纯音上给出正确 Hz。
+    /// </summary>
+    private static double EstimateF0Amdf(double[] samples, int start, int window, int sampleRate)
+    {
+        const double fmin = 80;
+        const double fmax = 2000;
+        var minLag = Math.Max(2, (int)(sampleRate / fmax));
+        var maxLag = Math.Min(window / 2, (int)(sampleRate / fmin));
+        if (maxLag <= minLag)
+        {
+            return 0;
+        }
+
+        // 能量过低（静音）时判为无声，避免把噪声当基频。
+        double energy = 0;
+        for (var i = 0; i < window; i++)
+        {
+            energy += samples[start + i] * samples[start + i];
+        }
+
+        if (Math.Sqrt(energy / window) < 16)
+        {
+            return 0;
+        }
+
+        var best = double.MaxValue;
+        var bestLag = minLag;
+        var distances = new double[maxLag];
+        for (var lag = minLag; lag < maxLag; lag++)
+        {
+            double sum = 0;
+            var count = window - lag;
+            for (var i = 0; i < count; i++)
+            {
+                sum += Math.Abs(samples[start + i] - samples[start + i + lag]);
+            }
+
+            distances[lag] = sum / count;
+        }
+
+        // 跳过 lag 很小处的“半周期”，在第一个明显下降后的局部谷值取最小。
+        for (var lag = minLag + 1; lag < maxLag - 1; lag++)
+        {
+            var value = distances[lag];
+            if (value > distances[lag - 1] || value > distances[lag + 1])
+            {
+                continue;
+            }
+
+            if (value < best)
+            {
+                best = value;
+                bestLag = lag;
+            }
+        }
+
+        if (best == double.MaxValue)
+        {
+            return 0;
+        }
+
+        var hz = (double)sampleRate / bestLag;
+        return hz is >= fmin and <= fmax ? hz : 0;
     }
 
     private static double[] BuildMono(WavData wav)

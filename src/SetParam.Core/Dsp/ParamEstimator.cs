@@ -21,7 +21,8 @@ public sealed class ParamEstimateOptions
     /// <summary>静音判定需要的连续时长（秒）。</summary>
     public double SilenceLengthSeconds { get; init; } = 0.0;
 
-    public double WindowSeconds { get; init; } = 0.02;
+    /// <summary>旧版 <c>power(windowLength)</c> / <c>f0(windowLength)</c>：0.01 秒（globalVar.tcl:96,145）。</summary>
+    public double WindowSeconds { get; init; } = 0.01;
 
     /// <summary>旧版 estimate(ovl)：先行发声到重叠位置的比例。</summary>
     public double OvlRatio { get; init; } = 0.4;

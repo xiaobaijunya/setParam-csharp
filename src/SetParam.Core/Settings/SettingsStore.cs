@@ -14,18 +14,15 @@ public static class SettingsStore
         "setParam",
         "settings.json");
 
-    /// <summary>读取设置；文件不存在或解析失败时返回默认值。</summary>
+    /// <summary>读取设置；文件不存在、不可读或解析失败时返回默认值。</summary>
     public static SetParamSettings Load(string? path = null)
     {
         path ??= DefaultPath;
 
         try
         {
-            if (!File.Exists(path))
-            {
-                return new SetParamSettings();
-            }
-
+            // 不用 File.Exists 预检：它会把“路径是目录”当成不存在，
+            // 也会引入 TOCTOU；直接读并由异常分支统一兜底。
             return JsonSerializer.Deserialize(File.ReadAllText(path), SettingsJsonContext.Default.SetParamSettings)
                 ?? new SetParamSettings();
         }
@@ -35,6 +32,16 @@ public static class SettingsStore
         }
         catch (IOException)
         {
+            return new SetParamSettings();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // settings.json 存在但当前用户没有读权限（或被目录/只读介质挡住）时不能崩在启动路径上。
+            return new SetParamSettings();
+        }
+        catch (NotSupportedException)
+        {
+            // 部分特殊路径（如非法字符、非文件设备）会抛 NotSupportedException。
             return new SetParamSettings();
         }
     }

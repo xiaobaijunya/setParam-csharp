@@ -8,10 +8,14 @@ namespace SetParam.Core.Oto;
 /// </summary>
 public static class Morae
 {
+    /// <summary>
+    /// 旧版 <c>isMora</c> 的 notMora 列表：只含拗音/促音等小字，<b>不含</b>长音符 'ー'。
+    /// 'ー' 在旧版里是独立的一 mora（<c>source_proc-setParam.tcl:3940</c>）。
+    /// </summary>
     private static readonly HashSet<char> SmallKana =
     [
         'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'ゃ', 'ゅ', 'ょ', 'っ', 'ゎ', 'ゕ', 'ゖ',
-        'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ', 'ヮ', 'ヵ', 'ヶ', 'ー',
+        'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ', 'ヮ', 'ヵ', 'ヶ',
     ];
 
     /// <summary>
@@ -25,11 +29,13 @@ public static class Morae
         {
             text = text.Replace("_", string.Empty, StringComparison.Ordinal);
         }
-        else
+        else if (underScoreMode == 2)
         {
             return text.Split('_', StringSplitOptions.None);
         }
 
+        // underScoreMode == 1：旧版不删除也不分割，而是把 '_' 当成一个独立的 mora
+        // （'_' 在 isKana 列表里且不在 notMora 里）。后续循环统一处理。
         if (text.Length > 0 && text.All(char.IsAsciiLetter))
         {
             return ParseRoman(text);
@@ -69,7 +75,7 @@ public static class Morae
                 morae[index] += c;
             }
 
-            if (c is 'a' or 'i' or 'u' or 'e' or 'o' or 'N' or 'n')
+            if (c is 'a' or 'i' or 'u' or 'e' or 'o' or 'N')
             {
                 index++;
             }
@@ -78,8 +84,9 @@ public static class Morae
         return morae;
     }
 
+    /// <summary>旧版 isKana：假名 + 长音符 + 中点 + 下划线（'_' 也被当作可独立成 mora 的休止）。</summary>
     public static bool IsKana(char c)
-        => c is >= '\u3040' and <= '\u309F' or >= '\u30A0' and <= '\u30FF';
+        => c is '_' or '・' or >= '\u3040' and <= '\u309F' or >= '\u30A0' and <= '\u30FF';
 
     public static bool IsMora(char c) => IsKana(c) && !SmallKana.Contains(c);
 

@@ -54,6 +54,16 @@ public class OtoValueTests
     }
 
     [Fact]
+    public void FromValue_TruncatesWithCut3LikeLegacySec2u()
+    {
+        // 旧版 sec2u 用 cut3（向 0 截断），不能四舍五入进 0.001。
+        Assert.Equal("1.234", OtoValue.FromValue(1.2345).Raw);
+        Assert.Equal(1.234, OtoValue.FromValue(1.2345).Value, precision: 10);
+        Assert.Equal("-1.234", OtoValue.FromValue(-1.2345).Raw);
+        Assert.Equal("0", OtoValue.FromValue(0.0009).Raw);
+    }
+
+    [Fact]
     public void FromValue_RejectsNaN()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => OtoValue.FromValue(double.NaN));

@@ -45,6 +45,25 @@ public sealed class AudioToolsTests
     }
 
     [Fact]
+    public void FindUpwardZeroCrossing_EmptyWavReturnsZero()
+    {
+        var wav = new WavData(44100, 1, 0, [], WavEncoding.Lin16);
+
+        Assert.Equal(0, AudioTools.FindUpwardZeroCrossing(wav, 10, 5));
+    }
+
+    [Fact]
+    public void Trim_EmptyWavReturnsEmptyInsteadOfThrowing()
+    {
+        var wav = new WavData(44100, 1, 0, [], WavEncoding.Lin16);
+
+        var trimmed = AudioTools.Trim(wav, 0, 10);
+
+        Assert.Equal(0, trimmed.FrameCount);
+        Assert.Empty(trimmed.Samples);
+    }
+
+    [Fact]
     public void WavWriter_RoundTripsPcm16()
     {
         var samples = new short[] { 0, 1000, -1000, short.MaxValue, short.MinValue };

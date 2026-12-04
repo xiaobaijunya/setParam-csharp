@@ -54,20 +54,25 @@ public static class AudioTools
             mono[frame] = sum / channels;
         }
 
-        return new WavData(wav.SampleRate, 1, wav.FrameCount, mono, wav.Encoding);
+        return new WavData(wav.SampleRate, 1, wav.FrameCount, mono, wav.Encoding, wav.BitDepth);
     }
 
-    /// <summary>截取 [startFrame, endFrame) 并返回新对象。</summary>
+    /// <summary>截取 [startFrame, endFrame) 并返回新对象。空 wav 返回空对象（不抛异常）。</summary>
     public static WavData Trim(WavData wav, int startFrame, int endFrame)
     {
         ArgumentNullException.ThrowIfNull(wav);
-        startFrame = Math.Clamp(startFrame, 0, Math.Max(wav.FrameCount - 1, 0));
+        if (wav.FrameCount == 0)
+        {
+            return new WavData(wav.SampleRate, wav.Channels, 0, [], wav.Encoding, wav.BitDepth);
+        }
+
+        startFrame = Math.Clamp(startFrame, 0, wav.FrameCount - 1);
         endFrame = Math.Clamp(endFrame, startFrame + 1, wav.FrameCount);
         var frames = endFrame - startFrame;
         var channels = wav.Channels;
         var samples = new float[frames * channels];
         Array.Copy(wav.Samples, startFrame * channels, samples, 0, samples.Length);
-        return new WavData(wav.SampleRate, channels, frames, samples, wav.Encoding);
+        return new WavData(wav.SampleRate, channels, frames, samples, wav.Encoding, wav.BitDepth);
     }
 
     /// <summary>
@@ -78,8 +83,13 @@ public static class AudioTools
     public static int FindUpwardZeroCrossing(WavData wav, int sample, int halfRangeSamples)
     {
         ArgumentNullException.ThrowIfNull(wav);
+        if (wav.FrameCount == 0)
+        {
+            return 0;
+        }
+
         var channels = wav.Channels;
-        var start = Math.Clamp(sample - halfRangeSamples, 0, Math.Max(wav.FrameCount - 1, 0));
+        var start = Math.Clamp(sample - halfRangeSamples, 0, wav.FrameCount - 1);
         var end = Math.Clamp(sample + halfRangeSamples, start + 1, wav.FrameCount);
         var max = wav.Samples[start * channels];
         var zeroCrossing = start;

@@ -56,8 +56,8 @@ public sealed class ParamConstraintOptions
 /// 旧版 <c>setParam</c>（<c>source_proc-setParam.tcl:8386</c>）的参数约束部分。
 /// 只做纯函数：输入当前值和目标值，输出约束后的值，不依赖 UI / 波形对象。
 ///
-/// 已实现：S / E / O / P / C 的常规挤压（blankBroom 推或挡），以及 setS=0 的“整体平移”模式。
-/// 未实现：setP=0 的 P 特殊模式（旧版逻辑依赖 paramU 的相对值，等接表格时再补）。
+/// 已实现：S / E / O / P / C 的常规挤压（blankBroom 推或挡）、setS=0 的整体平移、
+/// setP=0 的 P 拖动保持相对关系，以及 LinkAll 联动平移。
 /// </summary>
 public static class ParamConstraints
 {
@@ -70,33 +70,34 @@ public static class ParamConstraints
         ArgumentNullException.ThrowIfNull(options);
 
         var length = Math.Max(options.SoundLength, 0);
-        newSeconds = Math.Clamp(newSeconds, 0, length);
 
-        if (options.LinkAllParams)
-        {
-            return LinkAll(values, kind, newSeconds, options, length);
-        }
+        // 旧版 setParam：只有 O 在 minusO 模式下允许负值，其余参数下界固定为 0。
+        var lower = kind == ParamKind.O && options.AllowNegativeO ? -length : 0d;
+        newSeconds = Math.Clamp(newSeconds, lower, length);
 
-        var result = kind switch
-        {
-            // 旧版默认 setS=1：S 移动时 C/P/O（相对 S 的偏移）跟着走，正 E（距末尾）保持不动。
-            // 这正是“其它线跟随 S”，而不是把整块（含 E）刚性平移。
-            ParamKind.S => MoveWholeS(values, newSeconds, length, options),
-            ParamKind.E => MoveE(values, newSeconds, options, length),
-            ParamKind.O => MoveO(values, newSeconds, options, length),
-            ParamKind.P => MoveP(values, newSeconds, length),
-            ParamKind.C => MoveC(values, newSeconds, length),
-            _ => values,
-        };
+        var result = options.LinkAllParams
+            ? LinkAll(values, kind, newSeconds, options, length)
+            : kind switch
+            {
+                // 旧版默认 setS=1：S 移动时 C/P/O（相对 S 的偏移）跟着走，正 E（距末尾）保持不动。
+                // 这正是“其它线跟随 S”，而不是把整块（含 E）刚性平移。
+                ParamKind.S => MoveWholeS(values, newSeconds, length, options),
+                ParamKind.E => MoveE(values, newSeconds, options, length),
+                ParamKind.O => MoveO(values, newSeconds, options, length),
+                ParamKind.P => MoveP(values, newSeconds, options, length),
+                ParamKind.C => MoveC(values, newSeconds, length),
+                _ => values,
+            };
 
+        // 所有分支（含 LinkAll）都在这里统一量化，LinkAll 不再提前 return。
         if (options.IntegerMilliseconds)
         {
             result = new ParamValues(
-                RoundMs(result.S),
-                RoundMs(result.O),
-                RoundMs(result.P),
-                RoundMs(result.C),
-                RoundMs(result.E),
+                RoundMilliseconds(result.S),
+                RoundMilliseconds(result.O),
+                RoundMilliseconds(result.P),
+                RoundMilliseconds(result.C),
+                RoundMilliseconds(result.E),
                 result.EIsRelativeToS);
         }
 
@@ -125,26 +126,23 @@ public static class ParamConstraints
         };
 
         var delta = newSeconds - current;
-        var lowest = Math.Min(Math.Min(v.S, v.O), Math.Min(v.P, Math.Min(v.C, v.E)));
-        var highest = Math.Max(Math.Max(v.S, v.O), Math.Max(v.P, Math.Max(v.C, v.E)));
-        var floor = options.AllowNegativeO ? -length : 0;
+        var lowest = Math.Min(v.S, Math.Min(v.P, Math.Min(v.C, v.E)));
+        var highest = Math.Max(v.S, Math.Max(v.P, Math.Max(v.C, Math.Max(v.E, v.O))));
 
-        delta = Math.Clamp(delta, floor - lowest, length - highest);
-        if (options.IntegerMilliseconds)
-        {
-            // 整体平移用整数毫秒的增量，保持各线之间的相对间隔不变。
-            delta = RoundMs(delta);
-        }
+        // 只有 O 允许负下界（minusO）；S/P/C/E 一律不能拖到 0 以下。
+        var oFloor = options.AllowNegativeO ? -length : 0d;
+        delta = Math.Max(delta, -lowest);
+        delta = Math.Max(delta, oFloor - v.O);
+        delta = Math.Min(delta, length - highest);
+        delta = Math.Max(delta, -length);
 
-        var result = new ParamValues(
-            Math.Clamp(v.S + delta, floor, length),
-            Math.Clamp(v.O + delta, floor, length),
-            Math.Clamp(v.P + delta, floor, length),
-            Math.Clamp(v.C + delta, floor, length),
-            Math.Clamp(v.E + delta, floor, length),
+        return new ParamValues(
+            Math.Clamp(v.S + delta, 0, length),
+            Math.Clamp(v.O + delta, oFloor, length),
+            Math.Clamp(v.P + delta, 0, length),
+            Math.Clamp(v.C + delta, 0, length),
+            Math.Clamp(v.E + delta, 0, length),
             v.EIsRelativeToS);
-
-        return result;
     }
 
     private static ParamValues MoveWholeS(
@@ -189,20 +187,21 @@ public static class ParamConstraints
 
         if (options.PushOthers)
         {
-            // blankBroom=true：S 向右越过谁，就把谁推到 S（只推原本在 S 右边、被越过的）。
-            if (constrainO && o >= oldS && target > o) o = target;
-            if (p >= oldS && target > p) p = target;
-            if (c >= oldS && target > c) c = target;
-            if (e >= oldS && target > e) e = target;
+            // blankBroom=true：旧版逐个比较 S 与参数值，S 越过谁就把谁推到 S，
+            // 不区分该参数原本在旧 S 的左边还是右边（source_proc-setParam.tcl:8515）。
+            if (constrainO && target > o) o = target;
+            if (target > p) p = target;
+            if (target > c) c = target;
+            if (target > e) e = target;
         }
         else
         {
-            // blankBroom=false：被右侧最近的参数挡住。
+            // blankBroom=false：被右侧最近的参数挡住（同样不按旧 S 过滤）。
             var limit = target;
-            if (constrainO && o >= oldS) limit = Math.Min(limit, o);
-            if (p >= oldS) limit = Math.Min(limit, p);
-            if (c >= oldS) limit = Math.Min(limit, c);
-            if (e >= oldS) limit = Math.Min(limit, e);
+            if (constrainO) limit = Math.Min(limit, o);
+            limit = Math.Min(limit, p);
+            limit = Math.Min(limit, c);
+            limit = Math.Min(limit, e);
             target = Math.Clamp(limit, 0, length);
         }
 
@@ -256,8 +255,36 @@ public static class ParamConstraints
         return v with { O = Math.Clamp(o, options.AllowNegativeO ? -length : 0, length) };
     }
 
-    private static ParamValues MoveP(ParamValues v, double newP, double length)
+    private static ParamValues MoveP(ParamValues v, double newP, ParamConstraintOptions options, double length)
     {
+        if (options.MovePMovesOthers)
+        {
+            // 旧版 setP=0（source_proc-setParam.tcl:8442）：P 与 S/O/C 的相对位置保持不变，
+            // 即 S/O/P/C 一起平移，E（绝对右边界）通常不动，仅当 S/E 越界时整块一起被夹住。
+            var diff = newP - v.P;
+            var eMoves = false;
+            if (diff > 0 && v.E + diff > length)
+            {
+                diff = length - v.E;
+                eMoves = true;
+            }
+
+            if (v.S + diff < 0)
+            {
+                diff = -v.S;
+                eMoves = true;
+            }
+
+            var oFloor = options.AllowNegativeO ? -length : 0d;
+            return new ParamValues(
+                Math.Clamp(v.S + diff, 0, length),
+                Math.Clamp(v.O + diff, oFloor, length),
+                Math.Clamp(v.P + diff, 0, length),
+                Math.Clamp(v.C + diff, 0, length),
+                eMoves ? Math.Clamp(v.E + diff, 0, length) : v.E,
+                v.EIsRelativeToS);
+        }
+
         var p = Math.Clamp(newP, 0, length);
 
         if (p < v.S)
@@ -300,7 +327,4 @@ public static class ParamConstraints
 
         return v with { C = Math.Clamp(c, 0, length) };
     }
-
-    private static double RoundMs(double seconds)
-        => Math.Round(seconds * 1000d, MidpointRounding.AwayFromZero) / 1000d;
 }

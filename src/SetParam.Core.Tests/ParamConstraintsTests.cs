@@ -175,15 +175,16 @@ public class ParamConstraintsTests
     }
 
     [Fact]
-    public void MoveS_WithoutBlankBroom_StopsAtE()
+    public void MoveS_WithoutBlankBroom_IsBlockedByAnyParamNotToItsRight()
     {
-        // blankBroom=false：S 被右侧最近的参数（此处为 E）挡住。
+        // 旧版 blankBroom=false 分支直接对 C/E/P/O 逐个取 min，不按旧 S 过滤；
+        // 因此原本在旧 S 左侧的参数也会挡住 S（旧断言 0.30 固化了“忽略左侧参数”的错误过滤）。
         var row = new ParamValues(S: 0.10, O: 0.05, P: 0.05, C: 0.05, E: 0.30, EIsRelativeToS: true);
         var result = ParamConstraints.Apply(
             row, ParamKind.S, 0.50,
             new ParamConstraintOptions { SoundLength = 1.0, PushOthers = false, MoveSMovesOthers = false });
 
-        Assert.Equal(0.30, result.S, 10);
+        Assert.Equal(0.05, result.S, 10);
         Assert.Equal(0.30, result.E, 10);
     }
 
@@ -197,6 +198,99 @@ public class ParamConstraintsTests
 
         Assert.Equal(0.12, result.S, 10);
         Assert.Equal(0.30, result.E, 10);
+    }
+
+    [Fact]
+    public void MoveP_WithMovePMovesOthers_KeepsRelativePositions()
+    {
+        // 旧版 setP=0：P 与 S/O/C 的相对位置不变（整块平移），E 是绝对右边界不动。
+        var result = ParamConstraints.Apply(
+            Values, ParamKind.P, 0.20,
+            new ParamConstraintOptions { SoundLength = 1.0, MovePMovesOthers = true });
+
+        Assert.Equal(0.15, result.S, 10);
+        Assert.Equal(0.17, result.O, 10);
+        Assert.Equal(0.20, result.P, 10);
+        Assert.Equal(0.25, result.C, 10);
+        Assert.Equal(0.30, result.E, 10);
+    }
+
+    [Fact]
+    public void MoveP_WithMovePMovesOthers_ClampsWholeBlockAtFileStart()
+    {
+        // P 往左拖过头时 S 不能为负，整块（含 E）按实际增量一起被夹住。
+        var result = ParamConstraints.Apply(
+            Values, ParamKind.P, 0.0,
+            new ParamConstraintOptions { SoundLength = 1.0, MovePMovesOthers = true });
+
+        Assert.Equal(0.0, result.S, 10);
+        Assert.Equal(0.02, result.O, 10);
+        Assert.Equal(0.05, result.P, 10);
+        Assert.Equal(0.10, result.C, 10);
+        Assert.Equal(0.20, result.E, 10);
+    }
+
+    [Fact]
+    public void LinkAll_QuantizesToIntegerMilliseconds()
+    {
+        var result = ParamConstraints.Apply(
+            Values, ParamKind.S, 0.1236,
+            new ParamConstraintOptions
+            {
+                SoundLength = 1.0,
+                LinkAllParams = true,
+                IntegerMilliseconds = true,
+            });
+
+        Assert.Equal(0.124, result.S, 10);
+        Assert.Equal(0.144, result.O, 10);
+        Assert.Equal(0.174, result.P, 10);
+        Assert.Equal(0.224, result.C, 10);
+        Assert.Equal(0.324, result.E, 10);
+    }
+
+    [Fact]
+    public void LinkAll_NeverDragsSBelowZero()
+    {
+        // 拖 E 到 0 时，旧实现会把整块左移并把 S 拖成负数；S/P/C/E 下界必须是 0。
+        var result = ParamConstraints.Apply(
+            Values, ParamKind.E, 0.0,
+            new ParamConstraintOptions
+            {
+                SoundLength = 1.0,
+                LinkAllParams = true,
+                AllowNegativeO = true,
+            });
+
+        Assert.Equal(0.0, result.S, 10);
+        Assert.Equal(0.2, result.E, 10);
+        Assert.True(result.P >= 0 && result.C >= 0);
+    }
+
+    [Fact]
+    public void MoveO_AllowsNegativeValueWithMinusO()
+    {
+        var result = ParamConstraints.Apply(
+            Values, ParamKind.O, -0.05,
+            new ParamConstraintOptions { SoundLength = 1.0, AllowNegativeO = true });
+
+        Assert.Equal(-0.05, result.O, 10);
+    }
+
+    [Fact]
+    public void MoveS_PushOthers_PushesParamsThatAreLeftOfOldS()
+    {
+        // 旧版 push 分支只比较“S 是否越过参数值”，不要求参数原本在旧 S 右边。
+        var row = new ParamValues(S: 0.30, O: 0.28, P: 0.20, C: 0.25, E: 0.40);
+        var result = ParamConstraints.Apply(
+            row, ParamKind.S, 0.35,
+            new ParamConstraintOptions { SoundLength = 1.0, PushOthers = true, MoveSMovesOthers = false });
+
+        Assert.Equal(0.35, result.S, 10);
+        Assert.Equal(0.35, result.O, 10);
+        Assert.Equal(0.35, result.P, 10);
+        Assert.Equal(0.35, result.C, 10);
+        Assert.Equal(0.40, result.E, 10); // 本来就在 S 右边，未被越过
     }
 
     [Fact]

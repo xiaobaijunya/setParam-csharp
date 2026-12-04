@@ -174,4 +174,25 @@ public class SettingsStoreTests
             }
         }
     }
+
+    [Fact]
+    public void UnreadablePath_ReturnsDefaultsInsteadOfThrowing()
+    {
+        // 路径是目录时 File.ReadAllText 抛 UnauthorizedAccessException（Windows）。
+        // 旧实现只 catch JsonException/IOException，启动会直接崩。
+        var dir = Path.Combine(Path.GetTempPath(), "setparam-settings-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var settings = SettingsStore.Load(dir);
+            Assert.Equal(1, settings.Version);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
 }

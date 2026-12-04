@@ -20,17 +20,20 @@ public static class WavWriter
             WavEncoding.Lin8Offset or WavEncoding.Lin8 => 8,
             WavEncoding.Lin16 => 16,
             WavEncoding.Lin24 => 24,
-            WavEncoding.Lin32 or WavEncoding.Float => 32,
+            WavEncoding.Lin32 => 32,
+            WavEncoding.Float => wav.BitDepth == 64 ? 64 : 32,
             _ => 16,
         };
         var isFloat = wav.Encoding == WavEncoding.Float;
         var bytesPerSample = bits / 8;
         var frameCount = wav.FrameCount;
         var dataLength = frameCount * channels * bytesPerSample;
-        var bytes = new byte[44 + dataLength];
+        // RIFF 要求块按 2 字节对齐：data 长度为奇数时补一个 pad 字节（不计入 data 块长度）。
+        var pad = dataLength & 1;
+        var bytes = new byte[44 + dataLength + pad];
 
         "RIFF"u8.CopyTo(bytes);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), 36 + dataLength);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), 36 + dataLength + pad);
         "WAVEfmt "u8.CopyTo(bytes.AsSpan(8));
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), 16);
         BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(20), (short)(isFloat ? 3 : 1));
@@ -73,8 +76,17 @@ public static class WavWriter
                     pos += 4;
                     break;
                 case WavEncoding.Float:
-                    BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(pos), sample);
-                    pos += 4;
+                    if (bits == 64)
+                    {
+                        BinaryPrimitives.WriteDoubleLittleEndian(bytes.AsSpan(pos), sample);
+                        pos += 8;
+                    }
+                    else
+                    {
+                        BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(pos), sample);
+                        pos += 4;
+                    }
+
                     break;
             }
         }
@@ -112,11 +124,34 @@ public static class WavWriter
         var sourceEnd = endFrame * channels;
         for (var i = sourceStart; i < sourceEnd; i++)
         {
-            var value = (short)Math.Clamp(wav.Samples[i], short.MinValue, short.MaxValue);
+            var value = ToPcm16(wav.Encoding, wav.Samples[i]);
             BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(pos), value);
             pos += 2;
         }
 
         File.WriteAllBytes(path, bytes);
+    }
+
+    /// <summary>
+    /// 把 <see cref="WavData"/> 的原始幅度域样本换算成 16-bit PCM 标度。
+    /// 旧实现直接 clamp 到 short，24/32-bit 和 float 都会被削平；这里按编码做定标：
+    /// Lin24 ÷256、Lin32 ÷65536、Float ×32767（clamp），并四舍五入。
+    /// </summary>
+    public static short ToPcm16(WavEncoding encoding, float sample)
+    {
+        var scaled = encoding switch
+        {
+            // 8-bit 已解码到 ±128 的整数域，×256 即回到 16-bit 标度。
+            WavEncoding.Lin8Offset => sample * 256d,
+            WavEncoding.Lin8 => (sample - 128d) * 256d,
+            WavEncoding.Lin16 => sample,
+            WavEncoding.Lin24 => sample / 256d,
+            WavEncoding.Lin32 => sample / 65536d,
+            WavEncoding.Float => sample * 32767d,
+            _ => sample,
+        };
+
+        var rounded = Math.Round(scaled, MidpointRounding.AwayFromZero);
+        return (short)Math.Clamp(rounded, short.MinValue, short.MaxValue);
     }
 }

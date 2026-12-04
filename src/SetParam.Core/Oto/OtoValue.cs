@@ -52,8 +52,16 @@ public readonly record struct OtoValue
             throw new ArgumentOutOfRangeException(nameof(value), value, "oto 参数必须是有限数值。");
         }
 
-        var text = value.ToString("0.###", CultureInfo.InvariantCulture);
-        return new OtoValue(text, value);
+        // 旧版 sec2u 先算 cut3（向 0 截断到 3 位小数）再转成文本，
+        // 这里保持同样的截断语义，避免 "0.###" 的四舍五入多进 0.001。
+        var cut = OtoMath.Cut3(value);
+        if (cut == 0d)
+        {
+            return Zero;
+        }
+
+        var text = cut.ToString("0.###", CultureInfo.InvariantCulture);
+        return new OtoValue(text, cut);
     }
 
     /// <summary>原始文本（未编辑时与输入完全一致）。</summary>

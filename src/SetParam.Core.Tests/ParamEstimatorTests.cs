@@ -7,6 +7,13 @@ namespace SetParam.Core.Tests;
 public sealed class ParamEstimatorTests
 {
     [Fact]
+    public void DefaultWindowMatchesLegacyPointZeroOneSeconds()
+    {
+        // 旧版 power(windowLength) / f0(windowLength) 都是 0.01s（globalVar.tcl:96,145）。
+        Assert.Equal(0.01, new ParamEstimateOptions().WindowSeconds, 10);
+    }
+
+    [Fact]
     public void Estimate_FindsUtteranceBounds()
     {
         const int rate = 44100;

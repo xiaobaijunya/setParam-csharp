@@ -39,6 +39,7 @@ public sealed class ParamCanvas : Control
     private WavData? _pitchSourceWav;
     private double _pitchFrameSeconds = 0.01;
     private double _pitchWindowSeconds = 0.01;
+    private string _pitchMethod = "pYIN";
     private double[] _powerValues = [];
     private double _powerMin;
     private double _powerMax;
@@ -113,6 +114,9 @@ public sealed class ParamCanvas : Control
 
     public double F0WindowSeconds { get; set; } = 0.01;
 
+    /// <summary>F0 提取算法：ESPS/pYIN 或 AMDF（对应 Settings.F0.Method）。</summary>
+    public string F0Method { get; set; } = "pYIN";
+
     public bool F0UseSemitone { get; set; } = true;
 
     public bool F0ShowToneLines { get; set; }
@@ -132,6 +136,9 @@ public sealed class ParamCanvas : Control
     public string PowerWindowType { get; set; } = "Hanning";
 
     public Color F0Color { get; set; } = Colors.Blue;
+
+    /// <summary>半音横线颜色（旧版 v(toneLineColor)）；黑键 0x80、白键不透明。</summary>
+    public Color ToneLineColor { get; set; } = Color.FromRgb(0xFF, 0xFF, 0xF0);
 
     public Color TargetF0Color { get; set; } = Colors.Red;
 
@@ -541,8 +548,7 @@ public sealed class ParamCanvas : Control
             return;
         }
 
-        var min = F0MinHz;
-        var max = F0MaxHz;
+        var (min, max) = F0Display.ComputeRange(_pitchValues, F0MinHz, F0MaxHz, F0FixRange);
         if (F0UseSemitone)
         {
             min = HzToSemitone(min);
@@ -557,16 +563,22 @@ public sealed class ParamCanvas : Control
         double MapY(double value)
             => top + height - 2 - ((value - min) / (max - min) * (height - 4));
 
-        // 旧版 f0(showToneLine)：每个半音一条横线，黑键 #50c0f0 + gray50，白键 #f0c0a0。
+        // 旧版 f0(showToneLine)：每个半音一条横线，黑键 0x80 透明度 + 白键不透明，
+        // RGB 使用设置里的 ToneLineColor。
         if (F0ShowToneLines)
         {
+            var rgb = ((uint)ToneLineColor.R << 16) | ((uint)ToneLineColor.G << 8) | ToneLineColor.B;
             for (var semitone = Math.Ceiling(min); semitone <= max; semitone++)
             {
                 var y = MapY(semitone);
                 var pitchClass = ((int)semitone % 12 + 12) % 12;
-                var color = pitchClass is 1 or 3 or 6 or 8 or 10
-                    ? Color.FromArgb(0x80, 0x50, 0xC0, 0xF0)
-                    : Color.FromArgb(0xFF, 0xF0, 0xC0, 0xA0);
+                var isBlackKey = pitchClass is 1 or 3 or 6 or 8 or 10;
+                var argb = F0Display.ToneLineArgb(rgb, isBlackKey);
+                var color = Color.FromArgb(
+                    (byte)(argb >> 24),
+                    (byte)(argb >> 16),
+                    (byte)(argb >> 8),
+                    (byte)argb);
                 context.DrawLine(new Pen(new SolidColorBrush(color), 1),
                     new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
             }
@@ -894,12 +906,14 @@ public sealed class ParamCanvas : Control
         {
             var cacheValid = ReferenceEquals(_pitchSourceWav, wav) &&
                              Math.Abs(_pitchFrameSeconds - F0FrameSeconds) < 1e-9 &&
-                             Math.Abs(_pitchWindowSeconds - F0WindowSeconds) < 1e-9;
+                             Math.Abs(_pitchWindowSeconds - F0WindowSeconds) < 1e-9 &&
+                             string.Equals(_pitchMethod, F0Method, StringComparison.OrdinalIgnoreCase);
             if (!cacheValid)
             {
                 var frame = F0FrameSeconds;
                 var window = F0WindowSeconds;
-                var series = await Task.Run(() => PitchRenderer.EstimateF0Series(wav, frame, window));
+                var method = F0Method;
+                var series = await Task.Run(() => PitchRenderer.EstimateF0Series(wav, frame, window, method));
                 if (version != _analysisVersion)
                 {
                     return;
@@ -910,6 +924,7 @@ public sealed class ParamCanvas : Control
                 _pitchSourceWav = wav;
                 _pitchFrameSeconds = frame;
                 _pitchWindowSeconds = window;
+                _pitchMethod = method;
             }
         }
 

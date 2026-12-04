@@ -17,7 +17,13 @@ public enum WavEncoding
 /// </summary>
 public sealed class WavData
 {
-    public WavData(int sampleRate, int channels, int frameCount, float[] samples, WavEncoding encoding)
+    public WavData(
+        int sampleRate,
+        int channels,
+        int frameCount,
+        float[] samples,
+        WavEncoding encoding,
+        int bitDepth = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(channels);
@@ -34,6 +40,13 @@ public sealed class WavData
         FrameCount = frameCount;
         Samples = samples;
         Encoding = encoding;
+        BitDepth = bitDepth > 0 ? bitDepth : encoding switch
+        {
+            WavEncoding.Lin8Offset or WavEncoding.Lin8 => 8,
+            WavEncoding.Lin16 => 16,
+            WavEncoding.Lin24 => 24,
+            _ => 32,
+        };
 
         float max = 0f;
         float min = 0f;
@@ -64,6 +77,9 @@ public sealed class WavData
     public float[] Samples { get; }
 
     public WavEncoding Encoding { get; }
+
+    /// <summary>源文件位深（Float 可为 32 或 64）；未显式给出时按 <see cref="Encoding"/> 推断。</summary>
+    public int BitDepth { get; }
 
     public double DurationSeconds => (double)FrameCount / SampleRate;
 

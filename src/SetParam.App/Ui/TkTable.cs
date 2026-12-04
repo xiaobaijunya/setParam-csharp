@@ -21,8 +21,13 @@ public sealed class TkTable : UserControl
     public const int TitleWidth = 133;
     public const int ColumnWidth = 94;
     public const int HeaderHeight = 30;
-    public const int RowHeight = 25;
     public const int ColumnCount = 8;
+
+    /// <summary>数据行高（DIP）。旧版固定 25，可由设置 Appearance.TableRowHeight 接线覆盖。</summary>
+    public double RowHeight { get; set; } = 25;
+
+    /// <summary>参数表字号（DIP）。旧版固定 13，可由设置 Appearance.TableFontSize 接线覆盖。</summary>
+    public new double FontSize { get; set; } = 13;
 
     private static readonly string[] Headers =
     [
@@ -78,7 +83,7 @@ public sealed class TkTable : UserControl
             Background = Brushes.White,
             Foreground = Brushes.Black,
             FontFamily = new FontFamily("Tahoma"),
-            FontSize = 13,
+            FontSize = FontSize,
             Padding = new Thickness(2, 0),
             MinHeight = RowHeight - 4,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -485,6 +490,7 @@ public sealed class TkTable : UserControl
         _editor.Margin = new Thickness(x + 2, y + 2, 0, 0);
         _editor.Width = ColumnWidth + 2;
         _editor.Height = RowHeight + 1;
+        _editor.FontSize = FontSize;
         _editor.Text = initial ?? CellText(_entries[row], column);
         _editor.IsVisible = true;
         _editor.Focus();
@@ -691,7 +697,7 @@ public sealed class TkTable : UserControl
         var textBrush = new SolidColorBrush(TextColor);
         var titleTextBrush = new SolidColorBrush(TitleText);
         var normal = new Typeface(new FontFamily("Tahoma"), FontStyle.Normal, FontWeight.Normal);
-        const double fontSize = 13;
+        var fontSize = FontSize;
 
         // 标题列（整个高度）
         context.FillRectangle(titleBrush, new Rect(0, 0, TitleWidth, height));
