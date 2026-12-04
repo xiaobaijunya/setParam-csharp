@@ -147,13 +147,11 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        try
+        if (!SettingsStore.TrySave(Settings))
         {
-            SettingsStore.Save(Settings);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _ = TkMessageBox.ShowAsync(this, ex.Message, LocalizationService.T("Error"));
+            // 写盘失败（目录只读/磁盘满/被杀软锁住）时明确提示，不假装已保存。
+            _ = TkMessageBox.ShowAsync(this, LocalizationService.T("settings could not be saved"),
+                LocalizationService.T("Error"));
             return;
         }
 

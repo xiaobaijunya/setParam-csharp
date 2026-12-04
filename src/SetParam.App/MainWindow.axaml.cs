@@ -1414,8 +1414,9 @@ public partial class MainWindow : Window
     private void SaveSettings()
     {
         _settings ??= SettingsStore.Load();
-        SettingsStore.Save(_settings);
-        SetStatus(T("settings saved"));
+        SetStatus(SettingsStore.TrySave(_settings)
+            ? T("settings saved")
+            : T("settings could not be saved"));
     }
 
     private void ApplySettings()
@@ -1476,9 +1477,10 @@ public partial class MainWindow : Window
         if (await dialog.ShowDialog<bool>(this))
         {
             _settings = dialog.Settings;
-            SettingsStore.Save(_settings);
             ApplySettings();
-            SetStatus(T("settings saved"));
+            SetStatus(SettingsStore.TrySave(_settings)
+                ? T("settings saved")
+                : T("settings could not be saved"));
         }
     }
 

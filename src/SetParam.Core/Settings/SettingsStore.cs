@@ -46,23 +46,57 @@ public static class SettingsStore
         }
     }
 
-    /// <summary>保存设置（目录不存在时自动创建）。</summary>
-    public static void Save(SetParamSettings settings, string? path = null)
+    /// <summary>保存设置（目录不存在时自动创建）。写盘失败不抛异常，只返回 false。</summary>
+    public static void Save(SetParamSettings settings, string? path = null) => TrySave(settings, path);
+
+    /// <summary>
+    /// 保存设置；成功返回 true。
+    /// 目录只读、磁盘满、临时文件被杀软锁住等情况不能把异常抛到 UI/启动路径上
+    /// （旧实现会直接让程序在启动时崩掉）。
+    /// </summary>
+    public static bool TrySave(SetParamSettings settings, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         path ??= DefaultPath;
 
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        var json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.SetParamSettings);
-
-        // 先写临时文件再替换，避免写到一半崩溃留下坏配置。
         var temp = path + ".tmp";
-        File.WriteAllText(temp, json);
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.SetParamSettings);
+
+            // 先写临时文件再替换，避免写到一半崩溃留下坏配置。
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException
+                                       or UnauthorizedAccessException
+                                       or NotSupportedException
+                                       or System.Security.SecurityException)
+        {
+            TryDelete(temp);
+            return false;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // 清不掉临时文件也不影响主流程。
+        }
     }
 }

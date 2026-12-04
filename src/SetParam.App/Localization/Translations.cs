@@ -453,6 +453,7 @@ internal static class Translations
             ["synthesis timeout; failed to stop the engine: {0}"] = new("合成タイムアウト。エンジンを停止できませんでした：{0}", "合成超时；无法结束引擎进程：{0}"),
             ["playing synthesized voice... (temporary file could not be deleted)"] = new("合成音声を再生中...（一時ファイルを削除できませんでした）", "正在播放合成音…（临时文件无法删除）"),
             ["MFCC tool not found: {0}"] = new("MFCCツールが見つかりません：{0}", "未找到 MFCC 工具：{0}"),
+            ["settings could not be saved"] = new("設定を保存できませんでした（フォルダが書き込み不可か、ディスク上の問題）。", "设置无法保存（目录不可写或磁盘问题）。"),
         };
         return entries;
     }
