@@ -51,7 +51,7 @@ public partial class ProgressWindow : Window
         if (Current is { } existing)
         {
             existing.Progress = 0; // set v(progress) 0
-            existing.Title = title;
+            existing.Title = SetParam.App.Localization.LocalizationService.T(title);
             existing.Activate();
             return existing;
         }

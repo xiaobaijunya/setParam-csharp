@@ -66,8 +66,8 @@ public static class LocalizationService
 
     private static readonly ConditionalWeakTable<AvaloniaObject, Dictionary<string, EntryState>> States = new();
     private static readonly ConditionalWeakTable<AvaloniaObject, object> Excluded = new();
-    private static readonly Dictionary<string, string> JapaneseToEnglish = BuildReverse(AppLanguage.Japanese);
-    private static readonly Dictionary<string, string> ChineseToEnglish = BuildReverse(AppLanguage.Chinese);
+    private static readonly Dictionary<string, List<string>> JapaneseToEnglish = BuildReverse(AppLanguage.Japanese);
+    private static readonly Dictionary<string, List<string>> ChineseToEnglish = BuildReverse(AppLanguage.Chinese);
 
     /// <summary>当前语言；默认英文（与旧版英文版一致）。</summary>
     public static AppLanguage CurrentLanguage { get; private set; } = AppLanguage.English;
@@ -162,24 +162,53 @@ public static class LocalizationService
 
         foreach (var window in desktop.Windows)
         {
-            Apply(window);
+            try
+            {
+                Apply(window);
+            }
+            catch (Exception)
+            {
+                // 单个窗口刷新失败（例如正在关闭）不应中断其它窗口的切换。
+            }
         }
     }
 
-    private static Dictionary<string, string> BuildReverse(AppLanguage language)
+    /// <summary>
+    /// 译文 → 英文 key 的反向表。同一译文可能对应多个英文 key（旧版文案就有多条同译，
+    /// 例如「...Initialisation File」与「...Initialisation File...」），因此保留全部候选，
+    /// 由 <see cref="ResolveEnglish"/> 优先选用控件上次使用的那个 key。
+    /// </summary>
+    private static Dictionary<string, List<string>> BuildReverse(AppLanguage language)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (english, translation) in Translations.Entries)
         {
             var text = language == AppLanguage.Japanese ? translation.Japanese : translation.Chinese;
-            if (!string.IsNullOrEmpty(text) && !result.ContainsKey(text))
+            if (string.IsNullOrEmpty(text))
             {
-                result[text] = english;
+                continue;
+            }
+
+            if (!result.TryGetValue(text, out var candidates))
+            {
+                candidates = [];
+                result[text] = candidates;
+            }
+
+            if (!candidates.Contains(english, StringComparer.Ordinal))
+            {
+                candidates.Add(english);
             }
         }
 
         return result;
     }
+
+    /// <summary>同译文多候选时优先沿用原 key，其次取第一个，避免两个相似 key 互相串位。</summary>
+    private static string PickEnglish(List<string> candidates, string? preferredKey) =>
+        preferredKey is not null && candidates.Contains(preferredKey, StringComparer.Ordinal)
+            ? preferredKey
+            : candidates[0];
 
     private static void Walk(object? node, HashSet<object> visited)
     {
@@ -231,6 +260,44 @@ public static class LocalizationService
             }
         }
 
+        // 独立弹出根：ContextMenu / ContextFlyout / ToolTip / Popup / Flyout 不在主视觉树里，
+        // 必须从附加属性或自身内容单独下探，否则切换语言时它们保持旧语言。
+        if (node is Control control)
+        {
+            if (control.ContextMenu is { } contextMenu)
+            {
+                Walk(contextMenu, visited);
+            }
+
+            if (control.ContextFlyout is { } contextFlyout)
+            {
+                Walk(contextFlyout, visited);
+            }
+
+            if (ToolTip.GetTip(control) is { } tip and not string)
+            {
+                Walk(tip, visited);
+            }
+        }
+
+        if (node is Flyout flyout)
+        {
+            Walk(flyout.Content, visited);
+        }
+
+        if (node is MenuFlyout menuFlyout)
+        {
+            foreach (var item in menuFlyout.Items)
+            {
+                Walk(item, visited);
+            }
+        }
+
+        if (node is Popup popup)
+        {
+            Walk(popup.Child, visited);
+        }
+
         if (node is Visual visual)
         {
             foreach (var child in visual.GetVisualChildren())
@@ -277,8 +344,15 @@ public static class LocalizationService
 
         if (target is TextBox textBox)
         {
+            // Avalonia 12 已弃用 TextBox.Watermark（等价于 PlaceholderText），只用新名。
             LocalizeString(textBox, "PlaceholderText", () => textBox.PlaceholderText,
                 value => textBox.PlaceholderText = value);
+        }
+
+        if (target is Control control)
+        {
+            LocalizeString(control, "ToolTip.Tip", () => ToolTip.GetTip(control) as string,
+                value => ToolTip.SetTip(control, value));
         }
     }
 
@@ -295,7 +369,8 @@ public static class LocalizationService
         }
 
         var states = States.GetOrCreateValue(target);
-        if (states.TryGetValue(property, out var state) && state.Applied == current)
+        states.TryGetValue(property, out var state);
+        if (state is not null && state.Applied == current)
         {
             var next = T(state.Original);
             if (!string.Equals(next, current, StringComparison.Ordinal))
@@ -306,7 +381,7 @@ public static class LocalizationService
             return;
         }
 
-        var english = ResolveEnglish(current);
+        var english = ResolveEnglish(current, state?.Original);
         if (english is null)
         {
             // 动态内容（路径、数字、文件名等）：清掉旧状态，绝不误翻。
@@ -322,7 +397,7 @@ public static class LocalizationService
         }
     }
 
-    private static string? ResolveEnglish(string text)
+    private static string? ResolveEnglish(string text, string? preferredKey)
     {
         if (Translations.Entries.ContainsKey(text))
         {
@@ -331,9 +406,11 @@ public static class LocalizationService
 
         if (JapaneseToEnglish.TryGetValue(text, out var fromJapanese))
         {
-            return fromJapanese;
+            return PickEnglish(fromJapanese, preferredKey);
         }
 
-        return ChineseToEnglish.TryGetValue(text, out var fromChinese) ? fromChinese : null;
+        return ChineseToEnglish.TryGetValue(text, out var fromChinese)
+            ? PickEnglish(fromChinese, preferredKey)
+            : null;
     }
 }
