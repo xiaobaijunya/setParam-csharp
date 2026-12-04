@@ -83,3 +83,12 @@ Start-Process .\artifacts\old-ui-run\setParam.exe `
 Start-Process .\src\SetParam.App\bin\Release\net10.0\setParam.exe `
   -ArgumentList '--voicebank','G:\Coding\newsetparam\artifacts\bank\C4'
 ```
+
+## 9. v1.1.1 回归截图
+
+- `docs/screenshots/test-22-startup-regression.png`：修复后的主窗口（三语为中文）
+- `docs/screenshots/test-15-f9-after-cut-fixed.png`：F9 裁切后画布时间轴跟随新时长
+- `docs/screenshots/test-02-unsaved-prompt.png`：未保存修改退出确认（三按钮）
+- `docs/screenshots/test-24-undo-menu-zh.png`：Undo/Redo 菜单项已本地化
+
+与旧版的布局/文案对照结论不变；新截图只用于证明修复后的行为。

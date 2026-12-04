@@ -161,3 +161,26 @@ Generate oto.ini for VCV、Audio I/O Settings、Time Axis Settings
 3. 用旧版 F0/功率/频谱画法重写面板（蓝点、坐标轴、配色）。
 4. `estimateParam` / `genParam`（工作量最大，需对照 Tcl 逐步移植）。
 5. 逐个旧版截图对比对话框像素（目前只核对了布局与文案）。
+
+---
+
+## v1.1.1 全功能测试与修复（2026-12-04）
+
+完整报告见仓库根目录 `TEST-REPORT.md`（22 项测试矩阵 + 38 条 bug + 修复与回归）。
+
+**已修（与本文件上面列为“待办”的条目重叠）**
+
+- `changeParam` 的 S 联动 / 单元格编辑 → 已在 `TkTable` + `ParamConstraints` 接线，并补了 `setP=0`（`MovePMovesOthers`）分支与 `blankBroom` 推挤规则。
+- `removeDCall` / `cutWav` / `zeroCross` / `changeAlias` / `aliasComplement` / `woComplement` → 均已实现；本轮修了 cutWav 的长度校验、加下划线失败回滚、`Morae` 罗马字/休止 mora/长音的解析错误。
+- F0/功率/频谱面板 → 已按旧版画法实现（蓝点、坐标轴、配色）；本轮补了 `F0FixRange` 自适应、`ToneLineColor` 消费者、F0 算法（ESPS/AMDF）真实分派。
+- `estimateParam` → 参数窗已 1:1，本轮修正了默认窗长（0.02 → 0.01）与 `modifyPre` 输入点单位。
+- 设置项接线 → `SampleRate` 仍不可用（窗口内已提示），`TableFontSize/TableRowHeight`、`F0.FixRange`、`ToneLineColor`、`F0Method` 已接入。
+
+**仍然待办（见 TEST-REPORT.md §3）**
+
+1. Audio I/O 全链路（需要真实音频后端，`AudioPlayback` 仍是 winmm `PlaySound`）。
+2. 插件系统（`plugins/*.tcl`）与 `lib-an` 外部工具。
+3. VLabeler 的 `encoding` 字段与二次启动管道转发。
+4. 旧版 `.tcl` 初始化文件读取；`Save Current Configurations` 弹保存框。
+5. Estimate 的 HPF/LPF FIR 滤波（`tools\hpf-*.txt` / `lpf-*.txt`）。
+6. F8 多行混音、`Ctrl+Alt+@` 手动 MFCC、`Alt+F6/F7` next/prev wav。

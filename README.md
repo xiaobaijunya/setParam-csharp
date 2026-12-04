@@ -1,4 +1,4 @@
-# setParam C# / Avalonia 重写版
+﻿# setParam C# / Avalonia 重写版
 
 [setParam](https://sourceforge.net/projects/setparam/) 是 UTAU 的原音设定（oto.ini）编辑工具，原版使用 Tcl/Tk 8.6 + Snack 2.2 编写。本项目是它的 **C# / Avalonia 重写版**，目标是界面与操作 1:1 复刻旧版，同时保留两项用户要求的优化：
 
@@ -75,6 +75,17 @@ dotnet test -c Release
 - `CV (2)` 依赖外部 `lib-an` / `utau_lib_analyze`，未内置
 - 对话框目前完成布局/文案核对，未做逐像素对比
 
+## 变更（v1.1.1）
+
+全功能可用性测试 + 一轮 bug 修复，细节见 [`TEST-REPORT.md`](TEST-REPORT.md)。
+
+- **数据安全**：切换音库/音阶时清空撤销栈（此前 `Ctrl+Z` 可能把上一个音库的条目写进当前 oto）；关闭窗口/换音库时提示保存未保存修改。
+- **F9 裁切**：裁切前写 `<name>.wav.bak`、失败回滚、裁切后重新加载波形（此前画布仍显示裁切前时长）。
+- **F10 合成**：传给 resampler 的 S/C/E 改为毫秒（此前误传秒，差 1000 倍）；管道异步读取避免死锁；超时杀进程并清理临时文件。
+- **Advanced Settings**：点「应用」立即落盘并刷新画面；Esc 真正回滚；取消不再残留部分修改；增加数值/跨字段校验。
+- **Core 算法**：修正 `modifyPre` 输入点（绝对秒）、罗马字小写 `n` 误判元音、`_` 休止 mora、`ー` 长音、`setP=0` 联动、区间试听按位深缩放、F0 算法选项真正生效、空 wav 崩溃。
+- **本地化**：补齐缺失 key（`Undo --`/`Redo`/`wav file not found` 等），修正 ChangeAliases 例 1、`Copy & Paste`、日文「過零校正」等错译。
+- 单元测试 134 → 175。
 ## 许可
 
 原版 setParam 以 **GNU GPL v2** 发布，本项目作为其衍生重写同样以 GPLv2 发布，见 [`LICENSE`](LICENSE)。
