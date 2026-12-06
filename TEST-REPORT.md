@@ -529,5 +529,5 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
 ### 13.5 Release 资产核对（v1.1.9）
 
 - Actions run [47680594579](https://github.com/xiaobaijunya/setParam-csharp/actions/runs/47680594579)：**success**。
-- Release 1.1.9 资产 setParam-csharp-win-x64.zip：44,623,416 字节；下载后 SHA-256 与 GitHub API 的 digest 一致（ 7996cfa...c87dcb）。
-- 解包：setParam.exe 的 FileVersion = 1.1.9.0；	ools\ 含 5 个工具 exe + hpf-2500-31.txt、lpf-4000-31.txt、estimate-ovlPattern.txt。
+- Release `v1.1.9` 资产 `setParam-csharp-win-x64.zip`：44,623,416 字节；下载后 SHA-256 与 GitHub API 的 `digest` 一致（`07996cfa...c87dcb`）。
+- 解包：`setParam.exe` 的 `FileVersion = 1.1.9.0`；`tools\` 含 5 个工具 exe + `hpf-2500-31.txt`、`lpf-4000-31.txt`、`estimate-ovlPattern.txt`。
