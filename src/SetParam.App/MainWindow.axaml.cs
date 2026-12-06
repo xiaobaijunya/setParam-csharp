@@ -2415,7 +2415,9 @@ public partial class MainWindow : Window
         }
 
         var rule = dialog.TransRule;
-        if (string.IsNullOrEmpty(rule) || rule == "%a")
+        // 旧版 doTransAlias（proc-setParam.tcl:1983）只在 transRule 为空时直接返回；
+        // "%a" 仍是有效规则（配合删前后 N 字会改变别名），不能提前 return。
+        if (string.IsNullOrEmpty(rule))
         {
             return;
         }
@@ -2457,12 +2459,24 @@ public partial class MainWindow : Window
         if (targets.Any(t => t.Alias.Contains("%r", StringComparison.Ordinal)))
         {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            var remove = new List<OtoEntry>();
+            var remove = new HashSet<OtoEntry>();
             foreach (var entry in targets)
             {
                 if (!AliasTools.TryResolveSerial(entry.Alias, entry.FileId, aliasMax, counts, out var resolved))
                 {
-                    remove.Add(entry);
+                    // 旧版超限时调 deleteEntp（proc-setParam.tcl:2114-2116），而 deleteEntp 只在
+                    // “同一 wav 还有其它行”时才真删（:9401-9421）；删不掉的行只清掉 %r（:2117-2122）。
+                    var sameWav = _currentSet.File.Entries.Count(e =>
+                        !ReferenceEquals(e, entry) &&
+                        string.Equals(e.FileId, entry.FileId, StringComparison.OrdinalIgnoreCase));
+                    if (sameWav > 0)
+                    {
+                        remove.Add(entry);
+                    }
+                    else
+                    {
+                        entry.Alias = entry.Alias.Replace("%r", string.Empty);
+                    }
                 }
                 else
                 {

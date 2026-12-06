@@ -33,6 +33,24 @@ public sealed class AliasToolsTests
         Assert.DoesNotContain("%", result);
     }
 
+    /// <summary>
+    /// 旧版 doTransAlias 只在 transRule 为空时直接返回（proc-setParam.tcl:1983）；
+    /// "%a" 仍是有效规则，删前后 N 字后应改变别名（主窗口曾错误地对 "%a" 提前 return）。
+    /// </summary>
+    [Fact]
+    public void ApplyRule_PercentA_AppliesDeletePrefixAndSuffix()
+    {
+        var entry = new OtoEntry
+        {
+            FileName = "kappa.wav",
+            Alias = "kappa",
+        };
+
+        var result = AliasTools.ApplyRule("%a", entry, deletePrefix: 2, deleteSuffix: 1);
+
+        Assert.Equal("pp", result);
+    }
+
     [Theory]
     [InlineData("a", "a", true)]
     [InlineData("a", "aC4", true)]
