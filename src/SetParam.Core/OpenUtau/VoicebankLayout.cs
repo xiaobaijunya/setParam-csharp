@@ -53,7 +53,12 @@ public static class VoicebankLayout
     /// 注释文件按 oto 逐个读取，多 set 扫描时只是多一次小文件读取。
     /// </para>
     /// </summary>
-    public static VoicebankScanResult LoadAll(string root)
+    /// <param name="skipMissingWav">
+    /// 是否跳过 wav 不存在的条目并记 warning，默认 true（旧版 <c>readParamFile</c> 的
+    /// proc-setParam.tcl:6980；跳过的行通过 <see cref="OtoFile.Warnings"/> 暴露）。
+    /// 传 false 时保持“读取即完整往返”的诊断/合并用途。
+    /// </param>
+    public static VoicebankScanResult LoadAll(string root, bool skipMissingWav = true)
     {
         ArgumentException.ThrowIfNullOrEmpty(root);
         root = Path.GetFullPath(root);
@@ -81,12 +86,26 @@ public static class VoicebankLayout
             try
             {
                 var encoding = EncodingDetector.DetectFile(path);
-                var oto = OtoFile.Load(path, encoding.Encoding, loadComments: true);
+                var oto = OtoFile.Load(path, encoding.Encoding, loadComments: true, skipMissingWav: skipMissingWav);
                 var dir = Path.GetDirectoryName(path)!;
                 var name = Path.GetRelativePath(root, dir).Replace('\\', '/');
                 if (name == ".")
                 {
                     name = string.Empty;
+                }
+
+                // 旧版 readParamFile 对 v(recList) 剩余项（目录有 wav、oto 无行）会汇总提示
+                // （proc-setParam.tcl:7059-7068）。这里只登记 warning；补行由调用方
+                // 决定是否调用 OtoFile.AddMissingWavEntries，避免加载时静默改数据。
+                var entryNames = new HashSet<string>(
+                    oto.Entries.Select(e => e.FileName), StringComparer.OrdinalIgnoreCase);
+                foreach (var wav in Directory.EnumerateFiles(dir, "*.wav", SearchOption.TopDirectoryOnly))
+                {
+                    var wavName = Path.GetFileName(wav);
+                    if (!entryNames.Contains(wavName))
+                    {
+                        oto.AddWarning($"wav 没有对应的 oto 行：{wavName}");
+                    }
                 }
 
                 sets.Add(new VoicebankOtoSet(name, dir, oto));

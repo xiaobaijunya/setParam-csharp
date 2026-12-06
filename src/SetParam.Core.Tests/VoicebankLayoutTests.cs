@@ -40,7 +40,7 @@ public class VoicebankLayoutTests
         var root = CreateVoicebank();
         try
         {
-            var result = VoicebankLayout.LoadAll(root);
+            var result = VoicebankLayout.LoadAll(root, skipMissingWav: false);
 
             Assert.Equal(2, result.Sets.Count);
             Assert.Contains(result.Sets, s => s.Name == string.Empty);
@@ -77,6 +77,8 @@ public class VoicebankLayoutTests
                 "a.wav=あ,0,100,0,200,50\nb.wav=い,0,120,0,220,60\n");
             var commentPath = Path.Combine(root, "oto-comment.txt");
             File.WriteAllText(commentPath, "一行目\n二行目\n");
+            File.WriteAllBytes(Path.Combine(root, "a.wav"), []);
+            File.WriteAllBytes(Path.Combine(root, "b.wav"), []);
 
             var result = VoicebankLayout.LoadAll(root);
 
@@ -88,6 +90,39 @@ public class VoicebankLayoutTests
             var before = File.ReadAllBytes(commentPath);
             set.File.Save(otoPath);
             Assert.Equal(before, File.ReadAllBytes(commentPath));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadAll_DefaultSkipsMissingWav_AndAddMissingWavEntriesFillsRows()
+    {
+        // 旧版 readParamFile：wav 不存在 → continue 并汇总 notExistWav（:6980-6983）；
+        // 目录里有、oto 没有的 wav → 补空参数行（:7059-7101）。
+        var root = Path.Combine(Path.GetTempPath(), "setparam-layout-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(root, "a.wav"), []);
+            File.WriteAllBytes(Path.Combine(root, "b.wav"), []);
+            File.WriteAllText(Path.Combine(root, "oto.ini"), "a.wav=あ,0,100,0,200,50\n");
+
+            var result = VoicebankLayout.LoadAll(root);
+
+            var set = Assert.Single(result.Sets);
+            var entry = Assert.Single(set.File.Entries);
+            Assert.Equal("a.wav", entry.FileName);
+            Assert.Contains(set.File.Warnings, w => w.Contains("b.wav", StringComparison.Ordinal));
+
+            var added = set.File.AddMissingWavEntries(root, ["b.wav"]);
+            Assert.Equal(1, added);
+            Assert.Equal(2, set.File.Entries.Count);
+            Assert.Equal("b.wav", set.File.Entries[1].FileName);
+            Assert.Equal(string.Empty, set.File.Entries[1].Alias);
+            Assert.Equal("a.wav=あ,0,100,0,200,50\nb.wav=,,,,,\n", set.File.ToText());
         }
         finally
         {

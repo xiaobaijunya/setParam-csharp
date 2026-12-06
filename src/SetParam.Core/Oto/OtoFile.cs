@@ -46,6 +46,16 @@ public sealed class OtoFile
     /// <summary>读取时被跳过的行（字段数不为 7、空行等），用于诊断；保存时不会写回。</summary>
     public IReadOnlyList<string> Warnings => _warnings;
 
+    /// <summary>
+    /// 追加一条诊断/警告。供 <see cref="OpenUtau.VoicebankLayout.LoadAll"/> 记录
+    /// “目录里有 wav、oto.ini 里没有对应行”的旧版 <c>readParamFile,errMsg2</c> 情形。
+    /// </summary>
+    public void AddWarning(string message)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(message);
+        _warnings.Add(message);
+    }
+
     /// <summary>最近一次读取/保存的文件路径。</summary>
     public string? SourcePath { get; set; }
 
@@ -59,7 +69,8 @@ public sealed class OtoFile
     /// 读取 oto.ini。<paramref name="encoding"/> 是检测结果；
     /// 若文件带 BOM，BOM 优先（UTF-8/UTF-16/UTF-32）。
     /// <paramref name="skipMissingWav"/> 对应旧版 <c>readParamFile</c>（proc-setParam.tcl:6980）：
-    /// wav 不存在的行不注册（默认关闭，保持读取即完整往返的兼容行为）。
+    /// wav 不存在的行不注册（默认关闭，保持读取即完整往返的兼容行为；旧版调用方
+    /// <see cref="OpenUtau.VoicebankLayout.LoadAll"/> 默认传 true）。
     /// 跳过的行会记入 <see cref="Warnings"/>；注释文件在过滤之后才读取，行号与保留的行对齐。
     /// </summary>
     public static OtoFile Load(
@@ -86,6 +97,61 @@ public sealed class OtoFile
         }
 
         return file;
+    }
+
+    /// <summary>
+    /// 为目录中有 wav、但 oto.ini 里没有对应行的文件补空参数行。
+    /// 对应旧版 <c>readParamFile</c> 的 <c>v(recList)</c> 剩余分支（proc-setParam.tcl:7059-7101）：
+    /// 文件名取 <paramref name="fileNames"/>，别名与 S/C/E/P/O 都为空（写回为 <c>,0,0,0,0,0</c>，
+    /// 与旧版先设 0、再由 <c>paramU2paramS</c> 补 E 之前的状态一致）。
+    /// 已存在同名条目（忽略大小写）或列表内重复的名字会跳过。
+    /// </summary>
+    /// <param name="directory">wav 所在目录；只用于把纯 fid 补成 <c>.wav</c> 文件名并保持签名与旧版 saveDir 语义一致。</param>
+    /// <param name="fileNames">wav 文件名（可带或不带 <c>.wav</c>；纯 fid 会自动补扩展名）。</param>
+    /// <returns>实际新增的行数。</returns>
+    public int AddMissingWavEntries(string directory, IEnumerable<string> fileNames)
+    {
+        ArgumentNullException.ThrowIfNull(fileNames);
+
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Entries)
+        {
+            existing.Add(entry.FileName);
+        }
+
+        var added = 0;
+        foreach (var name in fileNames)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var fileName = name.Trim();
+            if (!fileName.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+            {
+                fileName += ".wav";
+            }
+
+            // directory 保留在签名里以对应旧版“$v(saveDir)/$fname”的调用契约，
+            // 也便于调用方在写入前做存在性检查。
+            if (!existing.Add(fileName))
+            {
+                continue;
+            }
+
+            Entries.Add(new OtoEntry(
+                fileName,
+                string.Empty,
+                OtoValue.Empty,
+                OtoValue.Empty,
+                OtoValue.Empty,
+                OtoValue.Empty,
+                OtoValue.Empty));
+            added++;
+        }
+
+        return added;
     }
 
     /// <summary>就地删除 wav 文件不存在的条目（旧版 readParamFile 的行为），并记录 warning。</summary>

@@ -245,6 +245,67 @@ public sealed class UttTimingMixerTests
         }
     }
 
+    [Fact]
+    public void BuildMulti_CropsClickToBeatSeconds_LikeTclCrop()
+    {
+        // 旧版 doUttTimingSettings（proc-setParam.tcl:2896-2906）：
+        // beatLength = int(sampleRate*60/tempo)；click 先 crop 0 [beatLength-1]（一拍），
+        // 再拼 preCount 次 → 预卷长度 (preCount+1)*beat。
+        // click 2.0s、beat 0.6s：裁成 0.6s；pre=1 → 预卷 1.2s，总长 +16 帧填充。
+        const int rate = 1000;
+        var source = ConstantSource(rate, 1.0);
+        var click = new float[rate * 2]; // 2.0s
+        Array.Fill(click, 0.25f);
+
+        var mixed = UttTimingMixer.BuildMulti(
+            source, [], preCount: 1, tempo: 100, mix: 0.0,
+            sampleRate: rate, clickSamples: click, beatSeconds: 0.6);
+
+        Assert.Equal(600, (int)(rate * 0.6)); // beat 帧数（文档化的期望）
+        Assert.Equal(1216, mixed.FrameCount); // (1+1)*600 + 16
+        Assert.Equal(0.25f, mixed.Samples[0], 5);
+        Assert.Equal(0.25f, mixed.Samples[599], 5);
+        Assert.Equal(0.25f, mixed.Samples[600], 5); // 第二拍从 beat 处开始
+        Assert.Equal(0f, mixed.Samples[1200], 5);    // 一拍之后没有残留（2s click 已被裁掉）
+    }
+
+    [Fact]
+    public void BuildMulti_ClickCrop_ShiftsVoiceByCroppedLength()
+    {
+        // 同一 click（2.0s）裁成 0.6s 后，voice 的 mixStart = pre*beat + clickLength = 600+600。
+        const int rate = 1000;
+        var source = ConstantSource(rate, 1.0);
+        var click = new float[rate * 2];
+        Array.Fill(click, 0.25f);
+
+        var mixed = UttTimingMixer.BuildMulti(
+            source, [(0.0, 0.1, 0.0)], preCount: 1, tempo: 100, mix: 1.0,
+            sampleRate: rate, clickSamples: click, beatSeconds: 0.6);
+
+        Assert.Equal(1f, mixed.Samples[1200], 5); // voice 从裁剪后的预卷末尾开始
+    }
+
+    [Fact]
+    public void LoadClickSamples_WithBeatSeconds_CropsToOneBeat()
+    {
+        var dir = NewTempDir();
+        var path = Path.Combine(dir, "click.wav");
+        try
+        {
+            File.WriteAllBytes(path, WavTestData.Pcm16([100, -200, 300, -400, 500], sampleRate: 1000));
+
+            var cropped = UttTimingMixer.LoadClickSamples(path, 1000, beatSeconds: 0.003);
+            var full = UttTimingMixer.LoadClickSamples(path, 1000);
+
+            Assert.Equal(3, cropped!.Length);
+            Assert.Equal(5, full!.Length);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static string NewTempDir()
     {
         var dir = Path.Combine(Path.GetTempPath(), "setparam-click-" + Guid.NewGuid().ToString("N"));
