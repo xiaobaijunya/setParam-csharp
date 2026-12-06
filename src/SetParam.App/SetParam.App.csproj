@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -51,9 +51,15 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <!-- Estimator 资源（旧版 tools/hpf-2500-31.txt、tools/lpf-4000-31.txt、estimate-ovlPattern.txt；
+         GPLv2，随 setParam 发行）。没有它们 estimate 的 HPF/LPF/ovlPattern 永远为空。 -->
+    <Content Include="tools\hpf-2500-31.txt;tools\lpf-4000-31.txt;tools\estimate-ovlPattern.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
-  <!-- 单文件发布时 Content 可能不进入 publish 目录；显式复制运行所需工具。 -->
+  <!-- 单文件发布时 Content 可能不进入 publish 目录；显式复制运行所需工具与 Estimator 资源。 -->
   <Target Name="CopyRuntimeToolsToPublish" AfterTargets="Publish">
     <ItemGroup>
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\modifyPre.exe" />
@@ -61,10 +67,15 @@
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\frame.exe" />
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\wavdump.exe" />
       <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\window.exe" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\hpf-2500-31.txt" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\lpf-4000-31.txt" />
+      <_RuntimeToolFiles Include="$(MSBuildProjectDirectory)\tools\estimate-ovlPattern.txt" />
       <_PublishPdbFiles Include="$(PublishDir)**\*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(_RuntimeToolFiles)" DestinationFolder="$(PublishDir)tools"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\tools\estimate-ovlPattern.txt"
+          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
     <Delete Files="@(_PublishPdbFiles)" />
   </Target>
 </Project>
