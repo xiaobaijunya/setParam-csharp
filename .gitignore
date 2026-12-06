@@ -40,3 +40,6 @@ artifacts/sandbox-run/
 
 sandbox-command.txt
 
+
+# 审计工作目录（本地，不随仓库分发）
+.audit/
