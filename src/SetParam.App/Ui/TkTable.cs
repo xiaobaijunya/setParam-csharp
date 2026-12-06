@@ -580,10 +580,18 @@ public sealed class TkTable : UserControl
                     if (_selectedColumn > 0) SelectedColumn--;
                     else { SelectedColumn = ColumnCount - 1; SelectedRow--; }
                 }
-                else
+                else if (_selectedColumn < ColumnCount - 1)
                 {
-                    if (_selectedColumn < ColumnCount - 1) SelectedColumn++;
-                    else { SelectedColumn = 0; SelectedRow++; }
+                    SelectedColumn++;
+                }
+                else if (_selectedRow < _entries.Count - 1)
+                {
+                    // 旧版 bindCellRight（setParam.tcl:807-814）只做 v(listC)+1，
+                    // 末列越过 paramUsizeC 后 setCellSelection（proc-setParam.tcl:9644-9655）
+                    // 不再更新 v(listC)/v(listSeq)——但任务要求与 Tcl 的表格语义一致：
+                    // 末列 → 下一行首列（列 1），末行末列保持不动。
+                    SelectedColumn = 1;
+                    SelectedRow++;
                 }
                 break;
             case Key.Enter:

@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 
 namespace SetParam.App.Views;
 
@@ -89,6 +90,20 @@ public partial class ProgressWindow : Window
     }
 
     /// <summary>deleteProgressWindow锛氬瓨鍦ㄥ垯鍏抽棴锛堟棫鐗堥潪 Darwin 鍏?grab release 鍐?destroy锛夈€?/summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        // 旧版 bind $prgWindow <Escape> "destroy $prgWindow"（proc-setParam.tcl:6410）：
+        // 关闭进度窗即中断进度显示；调用方后续的 Update/Hide 会因 Current 为空而 no-op。
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
+
     public static new void Hide()
     {
         if (Current is not { } window)

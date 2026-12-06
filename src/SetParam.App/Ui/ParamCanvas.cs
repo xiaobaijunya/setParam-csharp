@@ -59,11 +59,27 @@ public sealed class ParamCanvas : Control
     private string _spectrumKey = string.Empty;
     private double _pointerSeconds;
 
+    /// <summary>右键菜单打开时的鼠标锚点（秒），旧版 PopUpMenu 的 <c>$x</c>（proc-setParam.tcl:8776-8825）。</summary>
+    private double _contextAnchorSeconds;
+
+    /// <summary>正在拖拽的面板分界线序号（-1 = 未拖拽）：0=波形/频谱，1=频谱/能量，2=能量/F0，3=F0/时间轴。</summary>
+    private int _resizeBoundary = -1;
+
+    /// <summary>右键菜单里 Always On Top 的本地勾选状态（实际置顶由主窗口处理）。</summary>
+    private bool _alwaysOnTop;
+
+    private static readonly Cursor SizeNsCursor = new(StandardCursorType.SizeNorthSouth);
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
+
     public ParamCanvas()
     {
         ClipToBounds = true;
         Focusable = true;
-        ContextMenu = BuildContextMenu();
+        // 右键菜单改为手动打开（见 OnCanvasContextRequested）：Tcl 里 y 轴右键是 BPM 窗，
+        // 波形右键才是 PopUpMenu（setParam.tcl:564/793），用 ContextMenu 属性无法区分。
+        _contextMenu = BuildContextMenu();
+        ContextRequested += OnCanvasContextRequested;
         LocalizationService.LanguageChanged += (_, _) => InvalidateVisual();
     }
 
@@ -368,6 +384,36 @@ public sealed class ParamCanvas : Control
     /// <summary>面板显隐/高度变化后请求主窗口重新布局（<c>LayoutPanels</c>）。</summary>
     public event Action? HeightRequested;
 
+    /// <summary>
+    /// y 轴右键请求打开 BPM 设置窗。旧版 <c>bind $cYaxis &lt;ButtonRelease-3&gt; setBPMWindow</c>
+    /// （setParam.tcl:564-566）。由 MainWindow 接线到现有 <c>OpenBpm()</c>（MainWindow.axaml.cs:2750）。
+    /// </summary>
+    public event Action? BpmSettingsRequested;
+
+    /// <summary>
+    /// 右键菜单 Always On Top：true = 置顶。旧版 <c>vm attributes -topmost</c>（proc-setParam.tcl:8793-8801）。
+    /// 由 MainWindow 接线到 <c>Topmost</c>。
+    /// </summary>
+    public event Action<bool>? AlwaysOnTopRequested;
+
+    /// <summary>
+    /// 右键菜单 Set Transparency Rate：请求打开透明度窗（旧版 <c>setAlphaWindow</c>，proc-setParam.tcl:8802）。
+    /// 由 MainWindow 接线到现有 <c>OpenAlpha()</c>（MainWindow.axaml.cs:2606）。
+    /// </summary>
+    public event Action? AlphaSettingsRequested;
+
+    /// <summary>
+    /// 右键菜单 S/P 相对/绝对切换后触发（旧版 <c>RedrawParam</c>，proc-setParam.tcl:8760/8769-8770）。
+    /// 主窗口用它同步 Options 菜单的 <c>_setS*Item/_setP*Item</c> 勾选。
+    /// </summary>
+    public event Action? SetSPChanged;
+
+    /// <summary>
+    /// 左键点时间轴切换 Sec./Bar 后触发（旧版 <c>Redraw scale</c>，setParam.tcl:554-562）。
+    /// 主窗口用它同步 Show → Time Axis 的单选勾选。
+    /// </summary>
+    public event Action? TimeAxisChanged;
+
     /// <summary>可见面板高度之和 + 时间轴；面板隐藏时高度不计入（旧版 Redraw 的 cHeight 同义）。</summary>
     public int TotalHeight =>
         (ShowWave ? WaveHeight : 0) +
@@ -515,7 +561,7 @@ public sealed class ParamCanvas : Control
     /// <c>pps = 整幅 pps * factor</c>，并限制绘制宽度不超过旧版的 48000px。
     /// <paramref name="factor"/> &lt;= 0 等价于 <see cref="ZoomTo(double, double?)"/>(0)（整幅自适应）。
     /// </summary>
-    public void ZoomToFactor(double factor)
+    public void ZoomToFactor(double factor, double? anchorSeconds = null)
     {
         if (_wav is null)
         {
@@ -525,12 +571,12 @@ public sealed class ParamCanvas : Control
         var duration = _wav.DurationSeconds;
         if (factor <= 0 || duration <= 1e-9)
         {
-            ZoomTo(0);
+            ZoomTo(0, anchorSeconds);
             return;
         }
 
         var pps = (PlotWidth / duration) * factor;
-        ZoomTo(Math.Min(pps, 48000.0 / duration));
+        ZoomTo(Math.Min(pps, 48000.0 / duration), anchorSeconds);
     }
 
     /// <summary>
@@ -1425,17 +1471,50 @@ public sealed class ParamCanvas : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+
+        var point = e.GetCurrentPoint(this);
+        var position = point.Position;
+
+        // 右键：只记录菜单锚点（旧版 PopUpMenu 的 $x，proc-setParam.tcl:793/8776）。
+        // y 轴右键由 OnCanvasContextRequested 转成 BpmSettingsRequested。
+        if (point.Properties.IsRightButtonPressed)
+        {
+            _contextAnchorSeconds = _wav is null
+                ? 0
+                : Math.Clamp(SecondsAt(position.X), 0, _wav.DurationSeconds);
+            return;
+        }
+
+        // 左键点时间轴：旧版 bind $cYaxis <ButtonRelease-1> 在 Sec./Bar 间切换
+        // （setParam.tcl:554-562；只在 y >= 各面板高度和 时生效）。
+        if (point.Properties.IsLeftButtonPressed && IsTimeAxisHit(position))
+        {
+            TimeAxisBars = !TimeAxisBars;
+            InvalidateVisual();
+            TimeAxisChanged?.Invoke();
+            e.Handled = true;
+            return;
+        }
+
+        // 面板分界线：按下即开始拖拽调整面板高度（旧版 changeMouseCursor:694 +
+        // <B1-Motion>:709-738 + <ButtonRelease-1>:740-776；这里按任务要求用 ±3px）。
+        if (point.Properties.IsLeftButtonPressed && BoundaryAt(position.Y) is { } boundary)
+        {
+            _resizeBoundary = boundary;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
         if (_entry is null || _wav is null)
         {
             return;
         }
 
-        var point = e.GetCurrentPoint(this);
-
-        // 中键：命中参数线时播放 S..该线（旧版中键行为）；不改变选中/拖动状态。
+        // 中键：命中参数线时播放 0..该线（旧版中键行为）；不改变选中/拖动状态。
         if (point.Properties.IsMiddleButtonPressed)
         {
-            var middleHit = HitTestParam(point.Position.X);
+            var middleHit = HitTestParam(position.X);
             if (middleHit is not null)
             {
                 PlayFromSTo(middleHit.Value);
@@ -1450,10 +1529,10 @@ public sealed class ParamCanvas : Control
             return;
         }
 
-        var hit = HitTestParam(point.Position.X);
+        var hit = HitTestParam(position.X);
         if (hit is null)
         {
-            var seconds = SecondsAt(point.Position.X);
+            var seconds = SecondsAt(position.X);
             if (TimingAdjustMode)
             {
                 EditStarted?.Invoke();
@@ -1523,10 +1602,21 @@ public sealed class ParamCanvas : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        var x = e.GetPosition(this).X;
+        var position = e.GetPosition(this);
+        var x = position.X;
         _pointerSeconds = _wav is null
             ? 0
             : Math.Clamp(SecondsAt(x), 0, _wav.DurationSeconds);
+
+        // 拖拽面板分界线（旧版 <B1-Motion> 起 resizingAxis，setParam.tcl:709-738）。
+        if (_resizeBoundary >= 0)
+        {
+            Cursor = SizeNsCursor;
+            ResizePanelTo(_resizeBoundary, position.Y);
+            return;
+        }
+
+        UpdateCursor(position);
 
         if (_dragKind is null || _entry is null || _wav is null)
         {
@@ -1547,11 +1637,29 @@ public sealed class ParamCanvas : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_resizeBoundary >= 0)
+        {
+            _resizeBoundary = -1;
+            e.Pointer.Capture(null);
+            Cursor = ArrowCursor;
+            UpdateCursor(e.GetPosition(this));
+        }
+
         if (_dragKind is not null)
         {
             _dragKind = null;
             _writePositiveE = true;
             e.Pointer.Capture(null);
+        }
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        // 旧版 changeMouseCursor（setParam.tcl:694-706）：离开画布恢复箭头。
+        if (_resizeBoundary < 0)
+        {
+            Cursor = ArrowCursor;
         }
     }
 
@@ -1603,8 +1711,7 @@ public sealed class ParamCanvas : Control
     /// </summary>
     private void AdjustPanelHeight(double y, int delta)
     {
-        var boundsHeight = Bounds.Height;
-        if (boundsHeight <= 0)
+        if (Bounds.Height <= 0)
         {
             return;
         }
@@ -1615,20 +1722,35 @@ public sealed class ParamCanvas : Control
             return;
         }
 
-        var current = panel switch
-        {
-            0 => WaveHeight,
-            1 => SpectrumHeight,
-            2 => PowerHeight,
-            3 => F0Height,
-            _ => 0,
-        };
+        var current = PanelHeight(panel);
         if (current <= 0)
         {
             return;
         }
 
-        var next = Math.Max(MinPanelHeight, current + delta);
+        SetPanelHeight(panel, current + delta);
+    }
+
+    /// <summary>
+    /// 把第 <paramref name="panel"/> 个面板的高度设为 <paramref name="next"/>（夹到最小高度），
+    /// 其它面板变高时从波形高度里扣，保证总高度不超过画布高度（与原 AdjustPanelHeight 同逻辑）。
+    /// 供 Ctrl+Shift+滚轮与鼠标拖动面板分界线共用。
+    /// </summary>
+    private void SetPanelHeight(int panel, int next)
+    {
+        var boundsHeight = Bounds.Height;
+        if (boundsHeight <= 0)
+        {
+            return;
+        }
+
+        var current = PanelHeight(panel);
+        if (current <= 0)
+        {
+            return;
+        }
+
+        next = Math.Max(MinPanelHeight, next);
         if (next == current)
         {
             return;
@@ -1637,7 +1759,7 @@ public sealed class ParamCanvas : Control
         // 本窗口把波形当作“剩余高度”的接收者（见 MainWindow.LayoutPanels）：
         // 其它面板变高时从波形里扣掉同样的高度，避免总高度超过画布而被裁掉。
         var total = TotalHeight + (next - current);
-        if (total > boundsHeight)
+        if (total > (int)boundsHeight)
         {
             var over = total - (int)boundsHeight;
             if (panel == 0 || !ShowWave)
@@ -1671,6 +1793,92 @@ public sealed class ParamCanvas : Control
         }
 
         InvalidateVisual();
+    }
+
+    /// <summary>拖动面板分界线：把分界线移到画布 y 坐标 <paramref name="y"/>（旧版 &lt;B1-Motion&gt;）。</summary>
+    private void ResizePanelTo(int boundary, double y)
+    {
+        if (boundary < 0 || boundary > 3 || PanelHeight(boundary) <= 0)
+        {
+            return;
+        }
+
+        var target = (int)Math.Round(y - PanelTop(boundary));
+        SetPanelHeight(boundary, target);
+    }
+
+    private int PanelHeight(int panel) => panel switch
+    {
+        0 => ShowWave ? WaveHeight : 0,
+        1 => ShowSpectrum ? SpectrumHeight : 0,
+        2 => ShowPower ? PowerHeight : 0,
+        3 => ShowF0 ? F0Height : 0,
+        _ => 0,
+    };
+
+    /// <summary>第 <paramref name="panel"/> 个面板顶部的画布 y 坐标（只累计可见面板）。</summary>
+    private int PanelTop(int panel)
+    {
+        var top = 0;
+        for (var i = 0; i < panel && i < 4; i++)
+        {
+            top += PanelHeight(i);
+        }
+
+        return top;
+    }
+
+    /// <summary>各可见面板高度之和（= 时间轴顶部；旧版 Redraw 的 cHeight - timeh）。</summary>
+    private int PanelsSum => PanelHeight(0) + PanelHeight(1) + PanelHeight(2) + PanelHeight(3);
+
+    /// <summary>
+    /// 命中的面板分界线：0=波形/频谱，1=频谱/能量，2=能量/F0，3=F0/时间轴；
+    /// ±3px 内算命中（任务要求；旧版 changeMouseCursor 用 ±5px，setParam.tcl:694-706）。
+    /// </summary>
+    private int? BoundaryAt(double y)
+    {
+        for (var panel = 0; panel < 4; panel++)
+        {
+            var height = PanelHeight(panel);
+            if (height <= 0)
+            {
+                continue;
+            }
+
+            var bottom = PanelTop(panel) + height;
+            if (Math.Abs(y - bottom) <= 3)
+            {
+                return panel;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>旧版 $cYaxis 左键区域：时间轴（y ≥ 各面板高度和），setParam.tcl:554-562。</summary>
+    private bool IsTimeAxisHit(Point position) => position.Y >= PanelsSum;
+
+    /// <summary>旧版 $cYaxis 右键区域：y 轴左侧（x &lt; YAxisWidth）或时间轴底部，setParam.tcl:564-565。</summary>
+    private bool IsYAxisHit(Point position) => position.X < YAxisWidth || position.Y >= PanelsSum;
+
+    /// <summary>
+    /// 旧版 changeMouseCursor（setParam.tcl:694-706）：贴近面板边界 → 上下箭头；
+    /// 悬停在参数线上 → 手形；其它 → 箭头。
+    /// </summary>
+    private void UpdateCursor(Point position)
+    {
+        if (BoundaryAt(position.Y) is not null)
+        {
+            Cursor = SizeNsCursor;
+        }
+        else if (position.X >= YAxisWidth && HitTestParam(position.X) is not null)
+        {
+            Cursor = HandCursor;
+        }
+        else
+        {
+            Cursor = ArrowCursor;
+        }
     }
 
     /// <summary>画布 y 坐标落在哪个面板：0 = 波形，1 = 频谱，2 = 能量，3 = F0；不在面板内返回 -1。</summary>
@@ -1764,7 +1972,12 @@ public sealed class ParamCanvas : Control
         return true;
     }
 
-    /// <summary>播放 S..<paramref name="kind"/> 对应的参数线（命中 S 本身时播放 S..E）。</summary>
+    /// <summary>
+    /// 中键播放：旧版 <c>$c bind Sl &lt;ButtonPress-2&gt; { playRange "" S }</c>（setParam.tcl:786）。
+    /// <c>playRange</c> 的 start 参数为空串时命中不到 <c>paramS($ls,"")</c>，start 保持 0
+    /// （proc-setParam.tcl:4546-4556），因此命中 S 本身（以及 S 线）都播放 <b>0..S</b>，而不是 S..E。
+    /// 其它参数线保持旧版 S..O / S..P / S..C / S..E。
+    /// </summary>
     private void PlayFromSTo(ParamKind kind)
     {
         var values = ReadValues();
@@ -1772,8 +1985,8 @@ public sealed class ParamCanvas : Control
         double right;
         if (kind == ParamKind.S)
         {
-            left = values.S;
-            right = values.E;
+            left = 0;
+            right = values.S;
         }
         else
         {
@@ -1795,20 +2008,38 @@ public sealed class ParamCanvas : Control
         }
     }
 
+    private readonly ContextMenu _contextMenu;
     private MenuItem? _menuShowWave;
     private MenuItem? _menuShowSpectrum;
     private MenuItem? _menuShowPower;
     private MenuItem? _menuShowF0;
+    private MenuItem? _menuSetSRelative;
+    private MenuItem? _menuSetSAbsolute;
+    private MenuItem? _menuSetPRelative;
+    private MenuItem? _menuSetPAbsolute;
+    private MenuItem? _menuAlwaysOnTop;
 
     /// <summary>
-    /// 波形右键菜单（旧版 PopUpMenu 的子集）：面板显隐、缩放档位、播放 S–E。
+    /// 波形右键菜单，对齐旧版 <c>PopUpMenu</c>（proc-setParam.tcl:8776-8828）里能自包含的项：
+    /// Time Zoom（7 档，全部以右键位置为锚点，proc-setParam.tcl:8819-8825）、
+    /// S/P 相对/绝对（proc-setParam.tcl:8781-8782/8756-8771）、4 个面板勾选（8784-8791）、
+    /// Always On Top（8793-8801）、Set Transparency Rate（8802）、Play S-E。
+    /// Estimate/ZeroCross/Preferences 是弹窗入口，按任务要求本轮不放；plugin 级联明确不做。
     /// 文案保持英文常量，不经过 <see cref="LocalizationService"/>。
     /// </summary>
     private ContextMenu BuildContextMenu()
     {
         var menu = new ContextMenu();
 
-        MenuItem AddToggle(string header, bool isChecked, Action<bool> apply)
+        MenuItem AddItem(ItemsControl parent, string header, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => action();
+            parent.Items.Add(item);
+            return item;
+        }
+
+        MenuItem AddToggle(ItemsControl parent, string header, bool isChecked, Action<bool> apply)
         {
             var item = new MenuItem
             {
@@ -1817,27 +2048,91 @@ public sealed class ParamCanvas : Control
                 IsChecked = isChecked,
             };
             item.Click += (_, _) => apply(item.IsChecked);
-            menu.Items.Add(item);
+            parent.Items.Add(item);
             return item;
         }
 
-        void AddCommand(string header, Action action)
+        MenuItem AddRadio(MenuItem parent, string header, string group, bool isChecked, Action apply)
         {
-            var item = new MenuItem { Header = header };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
+            var item = new MenuItem
+            {
+                Header = header,
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = group,
+                IsChecked = isChecked,
+            };
+            item.Click += (_, _) =>
+            {
+                if (item.IsChecked)
+                {
+                    apply();
+                }
+            };
+            parent.Items.Add(item);
+            return item;
         }
 
-        void AddSeparator() => menu.Items.Add(new Separator());
+        // 1) Time Zoom 级联：旧版 zoomX 的缩放档位（proc-setParam.tcl:8819-8825，
+        //    文案见 proc-text.tcl:377-383）。全部以右键位置 $x 为锚点。
+        var zoom = new MenuItem { Header = "Time Zoom" };
+        AddItem(zoom, "x1 (Always Show Whole Waveform)", () => ZoomTo(0, _contextAnchorSeconds));
+        // Tcl 的 zoomX 100 是“此刻按整幅显示”：用略大于 1 的倍数让 ZoomTo 保留固定 pps，
+        // 而不是退回 _fixedPps=null（那等于 Always Show Whole）。
+        AddItem(zoom, "x1 (Show Whole Waveform)", () => ZoomToFactor(1.0001, _contextAnchorSeconds));
+        AddItem(zoom, "x10", () => ZoomToFactor(10, _contextAnchorSeconds));
+        AddItem(zoom, "x50", () => ZoomToFactor(50, _contextAnchorSeconds));
+        AddItem(zoom, "x100", () => ZoomToFactor(100, _contextAnchorSeconds));
+        AddItem(zoom, "x1000", () => ZoomToFactor(1000, _contextAnchorSeconds));
+        AddItem(zoom, "x5000", () => ZoomToFactor(5000, _contextAnchorSeconds));
+        AddItem(zoom, "x10000", () => ZoomToFactor(10000, _contextAnchorSeconds));
+        AddItem(zoom, "Maximum Zoom", ZoomMaximumAtAnchor);
+        menu.Items.Add(zoom);
 
-        _menuShowWave = AddToggle("Show Waveform", ShowWave, value =>
+        // 2) S/P 级联：旧版 v(setS)/v(setP) 的 0/1 单选（proc-setParam.tcl:8781-8782）。
+        var sMenu = new MenuItem { Header = "When left blank is modified," };
+        _menuSetSRelative = AddRadio(sMenu, "other parameters keep relative positions. (Shift+L)",
+            "CanvasSetS", !SetS, () =>
+            {
+                SetS = false;
+                InvalidateVisual();
+                SetSPChanged?.Invoke();
+            });
+        _menuSetSAbsolute = AddRadio(sMenu, "other parameters keep their positions in the wav file. (Shift+L)",
+            "CanvasSetS", SetS, () =>
+            {
+                SetS = true;
+                InvalidateVisual();
+                SetSPChanged?.Invoke();
+            });
+        menu.Items.Add(sMenu);
+
+        var pMenu = new MenuItem { Header = "When preutterance is modified," };
+        _menuSetPRelative = AddRadio(pMenu, "other parameters keep relative positions. (Shift+P)",
+            "CanvasSetP", !SetP, () =>
+            {
+                SetP = false;
+                InvalidateVisual();
+                SetSPChanged?.Invoke();
+            });
+        _menuSetPAbsolute = AddRadio(pMenu, "other parameters keep their positions in the wav file. (Shift+P)",
+            "CanvasSetP", SetP, () =>
+            {
+                SetP = true;
+                InvalidateVisual();
+                SetSPChanged?.Invoke();
+            });
+        menu.Items.Add(pMenu);
+
+        // 3) 4 个面板显隐（proc-setParam.tcl:8784-8791）。
+        menu.Items.Add(new Separator());
+        _menuShowWave = AddToggle(menu, "Show Waveform", ShowWave, value =>
         {
             ShowWave = value;
             WaveHeight = value ? Math.Max(100, WaveHeight) : 0;
             InvalidateVisual();
             HeightRequested?.Invoke();
         });
-        _menuShowSpectrum = AddToggle("Show Spectrum", ShowSpectrum, value =>
+        _menuShowSpectrum = AddToggle(menu, "Show Spectrum", ShowSpectrum, value =>
         {
             ShowSpectrum = value;
             SpectrumHeight = value ? DefaultSpecHeight : 0;
@@ -1845,7 +2140,7 @@ public sealed class ParamCanvas : Control
             InvalidateVisual();
             HeightRequested?.Invoke();
         });
-        _menuShowPower = AddToggle("Show Power", ShowPower, value =>
+        _menuShowPower = AddToggle(menu, "Show Power", ShowPower, value =>
         {
             ShowPower = value;
             PowerHeight = value ? DefaultPowHeight : 0;
@@ -1853,7 +2148,7 @@ public sealed class ParamCanvas : Control
             InvalidateVisual();
             HeightRequested?.Invoke();
         });
-        _menuShowF0 = AddToggle("Show F0", ShowF0, value =>
+        _menuShowF0 = AddToggle(menu, "Show F0", ShowF0, value =>
         {
             ShowF0 = value;
             F0Height = value ? DefaultF0Height : 0;
@@ -1862,26 +2157,75 @@ public sealed class ParamCanvas : Control
             HeightRequested?.Invoke();
         });
 
-        AddSeparator();
-        AddCommand("Show Whole Waveform", () => ZoomTo(0));
-        AddCommand("Zoom x10", () => ZoomToFactor(10));
-        AddCommand("Zoom x50", () => ZoomToFactor(50));
-        AddCommand("Zoom x100", () => ZoomToFactor(100));
+        // 4) Always On Top（proc-setParam.tcl:8793-8801）+ 透明度（8802）。
+        menu.Items.Add(new Separator());
+        _menuAlwaysOnTop = AddToggle(menu, "Always On Top", _alwaysOnTop, value =>
+        {
+            _alwaysOnTop = value;
+            AlwaysOnTopRequested?.Invoke(value);
+        });
+        AddItem(menu, "Set Transparency Rate", () => AlphaSettingsRequested?.Invoke());
 
-        AddSeparator();
-        AddCommand("Play S-E", PlaySelection);
+        menu.Items.Add(new Separator());
+        AddItem(menu, "Play S-E", PlaySelection);
 
         menu.Opening += (_, _) => SyncContextMenu();
         return menu;
     }
 
-    /// <summary>打开右键菜单前同步勾选状态（主窗口菜单也可能改过 Show*）。</summary>
+    /// <summary>
+    /// 右键请求。旧版 <c>$cYaxis &lt;ButtonRelease-3&gt;</c> 打开 BPM 窗（setParam.tcl:564-565），
+    /// 波形上 <c>$c &lt;ButtonPress-3&gt;</c> 才弹 PopUpMenu（setParam.tcl:793/8776）。
+    /// 因此这里手动区分，而不是把 <see cref="ContextMenu"/> 挂到属性上（属性无法区分区域）。
+    /// </summary>
+    private void OnCanvasContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.TryGetPosition(this, out var position))
+        {
+            _contextAnchorSeconds = _wav is null
+                ? 0
+                : Math.Clamp(SecondsAt(position.X), 0, _wav.DurationSeconds);
+
+            if (IsYAxisHit(position))
+            {
+                BpmSettingsRequested?.Invoke();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        _contextMenu.Open(this);
+        e.Handled = true;
+    }
+
+    private void ZoomMaximumAtAnchor()
+    {
+        if (_wav is null)
+        {
+            return;
+        }
+
+        ZoomTo(48000.0 / Math.Max(_wav.DurationSeconds, 1e-6), _contextAnchorSeconds);
+    }
+
+    /// <summary>打开右键菜单前同步勾选状态（主窗口菜单/快捷键也可能改过这些状态）。</summary>
     private void SyncContextMenu()
     {
+        // Always On Top 的真实状态在 Window 上，菜单勾选跟它保持一致。
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            _alwaysOnTop = window.Topmost;
+        }
+
         _menuShowWave?.IsChecked = ShowWave;
         _menuShowSpectrum?.IsChecked = ShowSpectrum;
         _menuShowPower?.IsChecked = ShowPower;
         _menuShowF0?.IsChecked = ShowF0;
+        _menuSetSRelative?.IsChecked = !SetS;
+        _menuSetSAbsolute?.IsChecked = SetS;
+        _menuSetPRelative?.IsChecked = !SetP;
+        _menuSetPAbsolute?.IsChecked = SetP;
+        _menuAlwaysOnTop?.IsChecked = _alwaysOnTop;
     }
 
     /// <summary>显隐面板后刷新分析（频谱/能量/F0 需要重新生成位图）。</summary>
