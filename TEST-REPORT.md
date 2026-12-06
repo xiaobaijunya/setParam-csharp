@@ -471,3 +471,57 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
   - `MainWindow.ApplySettings` 用 `ShowMinHz/ShowMaxHz`（>0 时）喂给画布，否则回退分析范围。
 - 实测：settings 里 `showMaxHz=2093 (C7)` 时 F0 轴顶端显示 **C7**、中间 F#4、底端 C2（截图 `fix-f0-display-range.png`）；在详细设置里点「确定」后 `showMaxHz` 会被正确写回（实测 523 = C5）。
 - 说明：八度下拉沿用旧版 `sv(sinScaleMin..sinScaleMax)` = **2..5**，所以显示范围只能落在 C2..B5（旧版同样如此）；超出范围的 Hz 会被夹到最近的可选八度。
+
+
+---
+
+## 13. v1.1.9：旧版 Tcl 逐 proc / 全局量 / bind 对齐审计与修复
+
+### 13.1 审计
+
+按 `docs/ALIGN-HANDOFF.md` 的方法，对旧版 `setParam-english-4.0-b170506` 做了一次逐项审计：
+
+- 212 个 proc（`proc-setParam.tcl` 203 + `setParam.tcl` 9 个 UI proc）
+- 171 个全局量定义项（`v/sv/startup` 80 + 其余 91），另补充 21 个相关量
+- 180 个 bind / 键鼠核对项（138 + 23 窗口级 + 10 item 级 + 9 UI proc）
+- 每条结论都落到 Tcl 的 `文件:行` 与 C# 的 `文件:行`；完整清单与证据见 **`docs/ALIGN-AUDIT.md`**（约 2800 行）
+
+结论统计：proc `ok 61 / 偏差 105 / 缺失 15 / 不适用 22`；全局量 `ok 96 / 偏差 45 / 缺失 2 / 不适用 49`；bind `ok 119 / 偏差 33 / 缺失 21 / 不适用 6 / 未验证 1`。
+
+### 13.2 修复（P0 与主要 P1）
+
+| 类别 | 修复 |
+| --- | --- |
+| **P0 数据丢失** | 打开声库时读取 `*-comment.txt`（此前 `loadComments:false`，保存会用空注释覆盖原文件） |
+| **P0 误操作** | `Ctrl+Alt+D` 不再落进“删除当前行”（旧版该键只是 console 显隐） |
+| 拖拽/联动 | Alt+F1/F3 仅在 `setS=0`/`setP=0` 时平移同 wav 其它行；负记法行不再被整行跳过；F1–F5 支持按住拖动、一次按下只一个撤销步；空 C/E 不再参与夹取、也不再被写成 0 |
+| 表格 | 粘贴按选区平铺并在尺寸不符时确认；复制含尾随换行与 Voice 列；批量改值保持其它参数绝对位置；删除保护；`addUnderScore` 后清撤销栈；`Ctrl+H/L/J/K/U/B`、`Alt+Left/Right`、`Ctrl+X` |
+| 设置/持久化 | 面板显隐与高度、setS/setP、minusO/blankBroom、cutBlank、timing/click-play、时间轴与 BPM、alpha、alwaysOnTop、sampleRate 全部落盘并在退出时自动保存 |
+| F0 | 分析范围 `f0(min)/f0(max)` 真正传给 pYIN/AMDF（此前写死 32.7–2093）；显示范围默认 60–400；详细设置改范围后画布/推定都生效 |
+| Estimate | `preEstimateParam` 逐 wav 重估阈值；`estimate(S/E/C/P/O)=0` 时以已有值为基准；HPF/LPF/ovlPattern 资源随包发布（此前发行版从未生效）；全表推定前覆盖确认 |
+| GenParam | `genParam(vLow)` 接线；“取当前显示值”接上当前行 O/P/C/E；VCV 生成包含目录中尚未写入 oto 的 wav；新增 `Ctrl+Alt+@`（MFCC 局部补正） |
+| 文件 | 拖放目录/oto.ini 打开；合并 oto 按 fid 行块插入、丢弃缺 wav 行、保留注释；读 oto 跳过缺 wav 行并给未写入 oto 的 wav 补空行；自动备份 `setParam-backup.ini` 与残留提示 |
+| 播放/绘制 | 播放自然结束后复位状态；中键命中 S 播 0..S；面板分界线可拖拽调高度并显示光标；y 轴左键切 Sec./Bar、右键开 BPM；波形右键菜单补全（含以鼠标为锚点的缩放档） |
+| 其他 | 搜索方向修正；零点校正按选区；F8 click 裁成一拍；BPM 回写与持久化；`ProgressWindow` Esc；Morae 字符表逐字对齐旧版；窗口标题改用本构建版本 |
+
+### 13.3 验证
+
+- `dotnet build setParam.slnx -c Release`：0 warning / 0 error
+- `dotnet test ...SetParam.Core.Tests.csproj -c Release`：**313 passed**（v1.1.8 为 271，新增 42）
+- 实机截图（`docs/screenshots/`）：
+  - `fix-v119-version.png`：Help→Version 显示 `C# / Avalonia build 1.1.9` 与构建时间
+  - `fix-v119-comment-loaded.png`：注释列显示原 `oto-comment.txt` 内容；Ctrl+S 后文件字节不变
+  - `fix-v119-ctrl-alt-d-multi-before/after.png`：5 行声库按 Ctrl+Alt+D 前后截图哈希相同；随后 Ctrl+D 可正常删除（证明按键送达）
+  - `fix-v119-delete-guard.png`：单行 wav 拒绝删除并提示
+  - `fix-v119-spectrum-on.png` / `fix-v119-settings-persist.png`：勾选“显示频谱”→退出→重启后仍显示
+  - `fix-v119-altlink-absolute.png` / `fix-v119-altlink-relative.png`：setS=1 时只动当前行；setS=0 时 5 行 S 同步平移
+- 未能自动验证：Shift+L / Shift+P 键盘（自动化环境的中文输入法拦截 Shift+字母，改用 `settings.json` 验证门禁）、F8/F10/区间播放的听感。
+
+### 13.4 仍未解决（记录）
+
+- 面板显隐时主窗口整体高度不联动（只做面板高度记忆/最小 50px）。
+- `PowerSettings` 中 `uttLow/uttHigh/uttKeep/vLow` 是重复字段（对话框路径正常，模型字段无消费者）。
+- 无真实音频后端，`sampleRate` 设置不影响播放/分析（按 HANDOFF §5 不适用）。
+- `doGenParam` 的 F0 窗长仍为 0.02s（旧版 0.01s）；`preEstimateParam` 未传 HPF/LPF 滤波后的 wav。
+- `f0(checkVol/guideVol)` 试听音量仍硬编码。
+- 旧 `.tcl` 初始化文件、Tcl 插件宿主、真实 Audio I/O 按计划不做。

@@ -2818,6 +2818,95 @@ ctrl 分支里**不判 alt/shift**（除显式 `when`），因此下列冲突成
 
 ---
 
-## 3. 修复与验证记录
+## 3. 修复与验证记录（v1.1.9）
 
-> 本节在修复完成后追加：每条修复对应的小节、单测、实机截图与 Release 资产核对结果。
+> 版本：`1.1.9`（tag `v1.1.9`）。基线 `v1.1.8` = `165d24d`。
+> 原则：每条修复都对应上面 D 节的原版证据；不做“按命名猜测”的改动。
+
+### 3.1 修复清单
+
+| # | 级别 | 问题（原版证据） | 修复（文件:方法） |
+| --- | --- | --- | --- |
+| 1 | **P0** | 保存时清空 `*-comment.txt`（`readParamFile:7105`、`saveCommentFile:7316-7350`） | `VoicebankLayout.LoadAll` 改为 `loadComments:true`；新增 `VoicebankLayoutTests.LoadAll_LoadsCommentFile_AndSaveKeepsItUnchanged` |
+| 2 | **P0** | `Ctrl+Alt+D` 误删当前行（旧版只是 console 显隐 `setParam.tcl:581-589`） | `MainWindow.OnKeyDown`：`ctrl && alt` 先门禁，只放行 `Ctrl+Alt+P` 与 `Ctrl+Alt+@` |
+| 3 | P1 | Alt+F1/F3 联动无条件生效（`_changeOtherS` 只在 `setS==0`/`setP==0` 分支 `:8438-8440/8496`） | 新增 `AltLinkEnabled`；`ApplyAltLinkDelta` 门禁 |
+| 4 | P1 | 负记法行被联动整行跳过（原版只对 E 补偿判 `E>=0` `:8651-8675`） | `ShiftOtherRowsOfSameFile` 删掉 `E<0` 的 `continue`，只跳过 E 补偿 |
+| 5 | P1 | 按住 F1–F5 不能拖、长按多个撤销步（`:10433-10464` + `<Motion>`） | `_pressedParamKind` + `OnCanvasPointerMoved` 持续 setParam；首次按下只压一次栈；KeyUp 清状态 |
+| 6 | P1 | `addUnderScore` 后 Ctrl+Z 让表内文件名与磁盘不一致（旧版 `clearUndo` `:1483`） | 改名成功后清空撤销/重做栈 |
+| 7 | P1 | 可删除某 wav 的唯一 oto 行（`deleteEntp:9401-9421`） | `DeleteCurrentRow` 检查同 `FileId` 是否还有其它行；无则提示并拒绝 |
+| 8 | P1 | 粘贴越出选区 / 1×1 只写 1 格 / 尾随换行多写一行（`pasteCell:9516-9613`） | `TkTable.PasteSelection` 按选区平铺、`apply:false` 预检、`MainWindow` 先确认再压栈 |
+| 9 | P1 | 复制缺少尾随 `\n` 与 Voice 列（`copyCell:9479-9515`） | `TkTable.GetSelectionText` 每行含 `\n`；整行复制含列 0 |
+| 10 | P1 | 批量改值连带重算 O/P/C/E（`doChangeCell:1830-1837` 只 `paramU2paramS`） | `ApplyCellText(..., keepOtherParamsAbsolute:false)`；批量路径不保绝对位置 |
+| 11 | P1 | 空 C/E 参与夹取、空字段被写成 0（`:8570-8598`、`paramS2paramU:8369-8374`） | `ReadValues`/`ReadEntryValues` 空 C=`+∞`、空 E=文件末尾；写回只写存在或本次拖动的字段 |
+| 12 | P1 | `changeAlias` 对 `%a` 提前 return、aliasMax 超限删唯一行（`doTransAlias:1983/2114-2122`） | 只对空规则 return；超限时按 `deleteEntp` 规则仅删有重复的行，否则清 `%r`；新增单测 |
+| 13 | P1 | F0 分析范围/算法未传给提取器（`:7952-7954`、`:6262-6265`） | `PitchRenderer.EstimateF0Series(..., minHz, maxHz)`；`ParamCanvas.F0AnalysisMinHz/MaxHz`；`MainWindow.ApplySettings` 传入 `F0.MinHz/MaxHz`；Estimate/GenParam 同步 |
+| 14 | P1 | 发行包缺 HPF/LPF/ovlPattern 资源（`estimateParam` 读 tools） | 三个 txt 加入 `src\SetParam.App\tools` + csproj Content/Publish；`EstimateResources.Load` 探测 `tools` 子目录 |
+| 15 | P1 | F0 显示范围默认值丢失（`globalVar.tcl:148-149` 60/400） | `F0Settings.ShowMinHz=60/ShowMaxHz=400` |
+| 16 | P1 | `genParam(vLow)`、`CurrentSettingProvider` 未接线（`:3430`、`:3322-3335`） | `OpenGenParam` 传 `AutoAdjustRenVLowDb`；`CurrentSettingProvider` 返回当前行 O/P/C/E |
+| 17 | P1 | 生成 VCV 只遍历 oto 现有行（`v(recList)` `:3601-3603`） | 把目录中未出现在 oto 的 `*.wav` 补成占位行再生成 |
+| 18 | P1 | `preEstimateParam` 缺失（`:5490-5683`） | `ParamEstimator.PreEstimate/PreEstimateDetailed`（窗长 + 四个阈值）；`OpenEstimateParam` 逐 wav 调用 |
+| 19 | P1 | `estimate(S/E/C/P/O)=0` 时仍以新值为基准（`:6189/6252/6272/6301`） | `ParamEstimateOptions.UseExisting*` + `Estimate(..., existing)` |
+| 20 | P1 | 全表推定无覆盖确认（`:6026-6030`，默认 Cancel） | 在 `PushUndo` 前询问；取消零撤销帧 |
+| 21 | P1 | 读 oto 不跳过缺 wav 行、不补空行（`:6980/7059-7101`） | `VoicebankLayout.LoadAll(skipMissingWav:true)`；`OtoFile.AddMissingWavEntries`；`LoadVoicebank` 补行并提示 |
+| 22 | P1 | 合并 oto 追加表尾、不丢缺 wav 行、覆写注释（`:6755-6766/6705-6709`） | `MergeOto` 按 fid 行块插入、缺 wav 丢弃、只覆盖 S/C/E/P/O |
+| 23 | P1 | 拖放声库/oto.ini 无反应（`procDnd:863-894`） | 主窗 `DragDrop` + `HandleDroppedPath/LoadOtoInDirectory` |
+| 24 | P1 | 自动备份缺失（`:7183-7230`） | `StartAutoBackupAsync/StopAutoBackup/DoAutoBackup`；残留备份提示（Exit / Delete and Continue） |
+| 25 | P1 | `Ctrl+Alt+@`（`autoAdjustRen2sel:3711-3743`）缺失 | `AutoAdjustRen2Selection`：按 FileName 分组跑 `GenParamAutoAdjust2` |
+| 26 | P1 | 表格 `Ctrl+H/L/J/K/U/B`、`Alt+Left/Right`、`Ctrl+X` 缺失 | `OnKeyDown` 新增单元格移动/复制清除；`Ctrl+D` 仍是删除行 |
+| 27 | P1 | 中键播 S..E（旧版 `playRange "" S` = 0..S） | `ParamCanvas.PlayFromSTo` 命中 S 时播 0..S |
+| 28 | P1 | 面板不能鼠标拖高度、y 轴不能切 Sec./Bar、右键菜单缺 13 项（`PopUpMenu:8776-8828`） | `ParamCanvas`：分界线拖拽 + 光标、y 轴左键切换/右键 BPM、右键菜单补全并暴露事件 |
+| 29 | P1 | `ProgressWindow` 无 Escape（`:6410`） | 加 `OnKeyDown` → `Close()` |
+| 30 | P1 | 搜索方向反了（`v(sdirection)=0`→Prev `:4140-4145`） | `forward: _searchDirection != 0` |
+| 31 | P1 | 零点校正 `sel` 只处理当前行（`getCurSelection:2396-2401`） | 用 `ParamTable.GetSelectedCells()` 去重逐行 |
+| 32 | P1 | F8 click 未裁一拍（`:2896-2906`） | `UttTimingMixer.LoadClickSamples/Build(..., beatSeconds)`；`PlayUttTiming` 传 `60/tempo` |
+| 33 | P1 | BPM 每次重置、时间轴单位不读回（`setBPMWindow:2720-2800`） | `OpenBpm` 用 `View` 当前值构造并回写/落盘 |
+| 34 | P1 | 面板显隐/高度、setS/setP、alpha、alwaysOnTop、BPM 不持久化（`saveSettings:4990-5040`、`Exit:8722`） | 新增 `ViewStateSettings`；`ApplySettings`/`CaptureViewState`；退出保存 |
+| 35 | P1 | 播放自然结束状态不复位（`snd play -command:4474-4477`） | `AudioPlayback` 按时长定时复位 + `PlaybackEnded` 事件 |
+| 36 | P2 | 面板高度记忆/最小 50px、滚轮 1 行/格 | `ParamCanvas` 的 `*hbackup/*hmin` 语义、`TkTable.OnWheel` |
+| 37 | P2 | Morae 字符表与旧版不一致（`:3830-3938`） | `Morae` 显式 `kanaList/notMora`；小字打头丢弃；单测覆盖 `ゃん/ゔぁ/あ゛/ヵ/°` |
+| 38 | P2 | 标题仍显示旧版号 `4.0-b170506` | 标题改用本构建版本（`1.1.9`）；Help→Version 仍保留后端版本对照 |
+
+### 3.2 构建与测试
+
+- `dotnet build setParam.slnx -c Release`：**0 warning / 0 error**
+- `dotnet test src\SetParam.Core.Tests\... -c Release`：**313 passed / 0 failed**（基线 271，新增 42 个用例）
+- 新增/扩充测试：`VoicebankLayoutTests`（注释往返、缺 wav/补行）、`EstimateResourcesTests`（随包资源）、`F0SeriesTests`（提取范围）、`F0SettingsTests`（默认 60/400）、`MoraeTests`（Tcl 字符表）、`ViewStateSettingsTests`（默认值/往返/兼容）、`ParamEstimatorTests`（PreEstimate、UseExisting*）、`UttTimingMixerTests`（click 裁一拍）、`AliasToolsTests`（`%a` 规则）
+
+### 3.3 实机验证（截图见 `docs/screenshots/fix-v119-*.png`）
+
+| 项 | 证据 | 结论 |
+| --- | --- | --- |
+| 版本可见 | `fix-v119-version.png`：`setParam version 4.0-b170506` / `C# / Avalonia build 1.1.9` / `built: 2026-12-07 01:30` | 通过 |
+| P0 注释 | `fix-v119-comment-loaded.png`：两行注释显示在「注释」列；按 Ctrl+S 保存后 `oto-comment.txt` 字节不变（2 行原文） | 通过 |
+| P0 Ctrl+Alt+D | `fix-v119-ctrl-alt-d-multi-before/after.png`（5 行声库，哈希完全相同）；随后按 Ctrl+D 正常删除一行，证明按键确实送达 | 通过 |
+| 删除保护 | `fix-v119-delete-guard.png`：单行 wav 按 Ctrl+D 提示 `The only row of this wav file cannot be deleted.` | 通过 |
+| 设置持久化 | `fix-v119-spectrum-on.png`（勾选显示频谱）→ 退出 → 重启后 `fix-v119-settings-persist.png` 仍显示频谱、恢复上次声库 | 通过 |
+| Alt 联动（绝对模式，setS=1） | `fix-v119-altlink-absolute.png`：Alt+F1 后仅当前行 S 400→275（O/P/C 数值随绝对位置重算），其余 4 行不变 | 通过 |
+| Alt 联动（相对模式，setS=0） | `fix-v119-altlink-relative.png`：Alt+F1 后 5 行 S 全部平移 −125ms（275/75/175/0/25），O/P/C 数值不变 | 通过 |
+| Shift+L / Shift+P 键盘 | 自动化环境的中文输入法拦截 Shift+字母，未能通过发送按键验证；改用 `settings.json` 的 `view.setS=false` 验证了门禁行为 | **未能自动验证**（代码路径与菜单项均存在，建议实机键盘复核） |
+| 听感相关（F8/F10/区间播放） | — | **未能自动验证** |
+
+### 3.4 未修复 / 降级项（附原因）
+
+| 项 | 原因 / 处理 |
+| --- | --- |
+| 面板显隐时“主窗口高度跟着变”（旧版 `wm geometry`） | 现在只做面板高度记忆、最小 50px 与持久化；窗口整体高度不联动，记为 P2 |
+| `power(uttLow/uttHigh/uttKeep/vLow)` 在 `PowerSettings` 里的字段无人读取 | 旧版这些值由 Estimate 对话框读写（对应 `ParamEstimateOptions`），C# 对话框路径工作正常；`PowerSettings` 里的是重复字段，无功能影响，记为 P2 |
+| `v(sampleRate)` 改设置无效 | 无真实音频后端（winmm `PlaySound` 按文件采样率播放），分析使用 `wav.SampleRate`；按 HANDOFF §5 记为不适用，但保留持久化 |
+| `doGenParam` 的 F0 窗长仍固定 0.02s（旧版 `f0(windowLength)=0.01`） | 已把 F0 范围接上；窗长属 P2 数值差异，未改 |
+| `preEstimateParam` 未传 HPF/LPF 滤波后的 wav | 主流程尚未把滤波 wav 交给 PreEstimate；统计量对未滤波 wav 计算，记为剩余 P2 |
+| `f0(checkVol)`、`f0(guideVol)` 无独立设置 | 试听音量仍硬编码，P2 |
+| 旧 `.tcl` 初始化文件、Tcl 插件宿主、真实 Audio I/O | HANDOFF §5 明确不做 |
+| `*.setParam-Scache` 缓存文件 | C# 用内存缓存，无用户可见语义，不适用 |
+
+### 3.5 与 `ALIGN-HANDOFF.md` §4 的关系
+
+- §4.1–§4.4、§4.6–§4.10 的语义**未被推翻**；本次只补实现。
+- §4.5 的“换行后选列 + 滚动”与 Tcl `jumpRec`（只滚动、列由调用方传入）有出入：按用户此前实测确认，**保留 C# 的“选列”行为**，本报告只记录原版差异，不修改。
+
+### 3.6 发布资产核对
+
+- 仓库：`https://github.com/xiaobaijunya/setParam-csharp`
+- tag：`v1.1.9`；Actions 工作流 `.github/workflows/build-release.yml` 产出 `setParam-csharp-win-x64.zip`
+- 核对项：资产存在、大小 > 0、包内 `setParam.exe` 的 `FileVersion = 1.1.9.0`、含 5 个 tools 与 3 个 Estimate 资源 txt
+（具体下载/核对结果见提交说明与 Release 页面；若网络不可用，至少核对 API 中的资产大小 + 本地同参数 publish 的 `FileVersion`。）
