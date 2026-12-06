@@ -101,6 +101,13 @@ public partial class MainWindow : Window
     private (OtoEntry Entry, double Value)? _altLinkSnapshot;
     /// <summary>最近一次鼠标在波形上的绝对秒数（F1–F5 与带锚点的缩放使用）。</summary>
     private double? _canvasPointerSeconds;
+    /// <summary>
+    /// 当前按住的 F1–F5（旧版 <c>pressedKey</c>）：按住期间画布指针移动会持续 setParam，
+    /// 且只在首次按下时 PushUndo 一次（旧版 KeyPressF/KeyReleaseF 的撤销合并）。
+    /// </summary>
+    private ParamKind? _pressedParamKind;
+    private MenuItem? _axisSecondItem;
+    private MenuItem? _axisBarItem;
     private readonly MenuItem _showWaveItem;
     private readonly MenuItem _showSpectrumItem;
     private readonly MenuItem _showPowerItem;
@@ -140,6 +147,9 @@ public partial class MainWindow : Window
             Canvas.RefreshAnalysis();
             LayoutPanels();
         });
+
+        // 播放自然结束后刷新状态栏（旧版 snd play -command 回调清 v(playStatus)）。
+        AudioPlayback.PlaybackEnded += OnPlaybackEnded;
 
         ParamTable.SelectionChanged += (_, _) => OnTableSelectionChanged();
         ParamTable.EditStarted += (_, _) => PushUndo();
@@ -313,17 +323,19 @@ public partial class MainWindow : Window
         zoom.Items.Add(CommandItem("Change Zoom...", OpenChangeZoom));
         show.Items.Add(zoom);
         var axis = new MenuItem { Header = "Time Axis" };
-        axis.Items.Add(RadioItem("Second", true, () =>
+        _axisSecondItem = RadioItem("Second", !Canvas.TimeAxisBars, () =>
         {
             Canvas.TimeAxisBars = false;
             Canvas.InvalidateVisual();
-        }, axis));
-        axis.Items.Add(RadioItem("Musical Bar", false, () =>
+        }, axis);
+        _axisBarItem = RadioItem("Musical Bar", Canvas.TimeAxisBars, () =>
         {
             Canvas.TimeAxisBars = true;
             Canvas.InvalidateVisual();
             OpenBpm();
-        }, axis));
+        }, axis);
+        axis.Items.Add(_axisSecondItem);
+        axis.Items.Add(_axisBarItem);
         show.Items.Add(axis);
         show.Items.Add(new Separator());
         show.Items.Add(_showWaveItem);
@@ -917,6 +929,19 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 旧版 pasteCell：先判断复制块与选区尺寸是否一致；不一致时弹确认框（Tcl 9556-9566），
+        // 默认按钮为“是”，用户选“否”则不粘贴、也不产生撤销帧。
+        ParamTable.PasteSelection(text, delimiter, out var needsConfirm, apply: false);
+        if (needsConfirm &&
+            !await TkMessageBox.ShowAsync(
+                this,
+                T("Area sizes between source and destination are different. Would you want to paste?"),
+                T("Confirmed"),
+                "YesNo"))
+        {
+            return;
+        }
+
         PushUndo();
         var written = ParamTable.PasteSelection(text, delimiter);
         if (written > 0 && _currentEntry is not null)
@@ -953,8 +978,21 @@ public partial class MainWindow : Window
 
     private void DeleteCurrentRow()
     {
-        if (_currentSet is null || _currentEntry is null || _currentSet.File.Entries.Count <= 1)
+        if (_currentSet is null || _currentEntry is null)
         {
+            return;
+        }
+
+        // 旧版 deleteEntp（proc-setParam.tcl:9401-9421）：只有“同一个 wav 还有其它行”
+        // （即由 duplicateEntp 复制出来的重复行）才允许删除，否则直接返回。
+        var hasSibling = _currentSet.File.Entries.Any(other =>
+            !ReferenceEquals(other, _currentEntry) &&
+            string.Equals(other.FileId, _currentEntry.FileId, StringComparison.OrdinalIgnoreCase));
+        if (!hasSibling)
+        {
+            var message = T("The only row of this wav file cannot be deleted.");
+            SetStatus(message);
+            _ = TkMessageBox.ShowAsync(this, message, T("Warning"), "OK");
             return;
         }
 
@@ -1052,7 +1090,9 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Alt+F1 / Alt+F3 联动：把当前行相对按下时基准的 S/P 增量平移到同 FileId 的其它行。
-    /// 旧版 <c>_changeOtherS</c> 只处理 E&gt;=0 的行；负记法（E&lt;0）的右空白不动。
+    /// 旧版 <c>_changeOtherS</c> 只在 <c>kind=="S" &amp;&amp; v(setS)==0</c>（proc-setParam.tcl:8438-8440）
+    /// 或 <c>kind=="P" &amp;&amp; v(setP)==0</c>（:8496）分支里被调用；其余组合不动其它行。
+    /// 负记法（E&lt;0）只跳过 E 的补偿，S/P 照移（:8651-8675）。
     /// </summary>
     private void ApplyAltLinkDelta()
     {
@@ -1068,6 +1108,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 旧版 setParam 的 changeOtherS/changeOtherP 只在对应“保持相对位置”模式下生效。
+        if (!AltLinkEnabled(kind))
+        {
+            ClearAltLink();
+            return;
+        }
+
         var current = KindValueMs(_currentEntry, kind);
         var delta = current - snapshot.Value;
         if (Math.Abs(delta) > 1e-9)
@@ -1077,6 +1124,15 @@ public partial class MainWindow : Window
 
         _altLinkSnapshot = (_currentEntry, current);
     }
+
+    /// <summary>旧版 setS/setP 门禁：只有“保持相对位置”模式才平移同 wav 其它行。</summary>
+    private bool AltLinkEnabled(ParamKind kind)
+        => kind switch
+        {
+            ParamKind.S => !Canvas.SetS,
+            ParamKind.P => !Canvas.SetP,
+            _ => false,
+        };
 
     private static double KindValueMs(OtoEntry entry, ParamKind kind)
         => kind == ParamKind.S ? entry.S.Value : entry.P.Value;
@@ -1098,12 +1154,8 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            // 旧版 _changeOtherS 只动 E >= 0 的行；E 为空按 0（非负）处理。
-            if (other.E.Value < 0)
-            {
-                continue;
-            }
-
+            // 旧版 _changeOtherS 的循环只在该行“有这个参数”时平移；E 的补偿才判 E>=0
+            // （proc-setParam.tcl:8651-8675）。负记法行同样要平移 S/P，不能整行跳过。
             var shifted = KindValueMs(other, kind) + deltaMs;
             if (max > 0)
             {
@@ -1155,6 +1207,13 @@ public partial class MainWindow : Window
         var seconds = Canvas.ScrollSeconds +
                       ((x - ParamCanvas.YAxisWidth - 1) / Math.Max(Canvas.PixelsPerSecond, 1e-6));
         _canvasPointerSeconds = Math.Clamp(seconds, 0, wav.DurationSeconds);
+
+        // 旧版 <Motion>（setParam.tcl:541-553）：按住 F1–F5 / Alt+F1/F3 时指针移动继续 setParam。
+        // 这里不压撤销点——撤销点已经在首次按下时压过一次。
+        if (_pressedParamKind is { } pressed)
+        {
+            SetParamAtPointer(pressed, pushUndo: false);
+        }
     }
 
     /// <summary>
@@ -1162,7 +1221,7 @@ public partial class MainWindow : Window
     /// 本副本的 ParamCanvas 尚无 PointerSeconds / SetParamAt，因此在这里用公开的
     /// ScrollSeconds / PixelsPerSecond / EffectivePositiveE 等价实现。
     /// </summary>
-    private void SetParamAtPointer(ParamKind kind)
+    private void SetParamAtPointer(ParamKind kind, bool pushUndo = true)
     {
         if (_currentEntry is not { } entry || Canvas.Wav is not { DurationSeconds: > 0 } wav)
         {
@@ -1172,10 +1231,28 @@ public partial class MainWindow : Window
         var seconds = _canvasPointerSeconds ?? (Canvas.ScrollSeconds + (Canvas.ViewSeconds / 2));
         seconds = Math.Clamp(seconds, 0, wav.DurationSeconds);
 
-        PushUndo();
+        if (pushUndo)
+        {
+            PushUndo();
+        }
+
         var positiveE = Canvas.EffectivePositiveE;
         var values = ReadEntryValues(entry, wav.DurationSeconds, positiveE);
-        var result = ParamConstraints.Apply(values, kind, seconds, new ParamConstraintOptions
+
+        // 空 O/P/C/E 表示“该参数不存在”，不参与夹取（旧版 [array names paramS ...] 守卫）；
+        // C 用 +∞ 表示无上界，传给约束函数前折成有限值；拖 C 时在拖动位置创建。
+        var input = values;
+        if (double.IsPositiveInfinity(input.C))
+        {
+            input = input with { C = wav.DurationSeconds };
+        }
+
+        if (kind == ParamKind.C && double.IsPositiveInfinity(values.C))
+        {
+            input = input with { C = Math.Clamp(seconds, 0, wav.DurationSeconds) };
+        }
+
+        var result = ParamConstraints.Apply(input, kind, seconds, new ParamConstraintOptions
         {
             SoundLength = wav.DurationSeconds,
             PushOthers = Canvas.BlankBroom,
@@ -1195,10 +1272,12 @@ public partial class MainWindow : Window
         var s = entry.S.Value / 1000d;
         var o = s + (entry.O.Value / 1000d);
         var p = s + (entry.P.Value / 1000d);
-        var c = s + (entry.C.Value / 1000d);
-        var e = positiveE
-            ? wavSeconds - (entry.E.Value / 1000d)
-            : s + (entry.E.Value / -1000d);
+        var c = entry.C.IsEmpty ? double.PositiveInfinity : s + (entry.C.Value / 1000d);
+        var e = entry.E.IsEmpty
+            ? wavSeconds
+            : positiveE
+                ? wavSeconds - (entry.E.Value / 1000d)
+                : s + (entry.E.Value / -1000d);
         return new ParamValues(s, o, p, c, e, !positiveE);
     }
 
@@ -1215,10 +1294,28 @@ public partial class MainWindow : Window
             : seconds * 1000d;
 
         var sMs = ToMs(values.S);
-        entry.S = OtoValue.FromValue(sMs);
-        entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
-        entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
-        entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
+
+        // 旧版 paramS2paramU（proc-setParam.tcl:8369-8374）：只写原本存在的字段；
+        // 本次按下/拖动的字段允许新建（例如 F4 拖 C）。
+        if (!entry.S.IsEmpty || kind == ParamKind.S)
+        {
+            entry.S = OtoValue.FromValue(sMs);
+        }
+
+        if (!entry.O.IsEmpty || kind == ParamKind.O)
+        {
+            entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
+        }
+
+        if (!entry.P.IsEmpty || kind == ParamKind.P)
+        {
+            entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
+        }
+
+        if (!entry.C.IsEmpty || kind == ParamKind.C)
+        {
+            entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
+        }
 
         // F1–F4 不凭空给原本为空的 E 造值；只有 F5 或 E 本来就有值时写回。
         if (kind == ParamKind.E || !entry.E.IsEmpty)
@@ -1695,6 +1792,8 @@ public partial class MainWindow : Window
     private void SaveSettings()
     {
         _settings ??= SettingsStore.Load();
+        _settings.View ??= new ViewStateSettings();
+        CaptureViewState();
         SetStatus(SettingsStore.TrySave(_settings)
             ? T("settings saved")
             : T("settings could not be saved"));
@@ -1726,6 +1825,9 @@ public partial class MainWindow : Window
         // 没设置过才退回分析范围。
         Canvas.F0MinHz = _settings.F0.ShowMinHz > 0 ? _settings.F0.ShowMinHz : _settings.F0.MinHz;
         Canvas.F0MaxHz = _settings.F0.ShowMaxHz > 0 ? _settings.F0.ShowMaxHz : _settings.F0.MaxHz;
+        // 显示范围（F0MinHz/F0MaxHz）与提取范围是两件事，旧版分别是 f0(showMin/showMax) 与 f0(min/max)。
+        Canvas.F0AnalysisMinHz = _settings.F0.MinHz;
+        Canvas.F0AnalysisMaxHz = _settings.F0.MaxHz;
         Canvas.F0FixRange = _settings.F0.FixRange;
         Canvas.F0UseSemitone = string.Equals(_settings.F0.Unit, "Semitone", StringComparison.OrdinalIgnoreCase);
         Canvas.F0ShowToneLines = _settings.F0.ShowToneLines;
@@ -1743,7 +1845,72 @@ public partial class MainWindow : Window
         Canvas.F0Method = _settings.F0.Method;
         ParamTable.RowHeight = _settings.Appearance.TableRowHeight;
         ParamTable.FontSize = _settings.Appearance.TableFontSize;
+
+        // 旧版启动恢复（setParam.tcl:349 wm attributes -alpha $v(alpha)）与 saveSettings
+        // （proc-setParam.tcl:4990-5040）持久化的运行时状态。
+        _settings.View ??= new ViewStateSettings();
+        var view = _settings.View;
+        Canvas.ShowWave = view.ShowWave;
+        Canvas.WaveHeight = view.WaveHeight;
+        Canvas.ShowSpectrum = view.ShowSpectrum;
+        Canvas.SpectrumHeight = view.SpectrumHeight;
+        Canvas.ShowPower = view.ShowPower;
+        Canvas.PowerHeight = view.PowerHeight;
+        Canvas.ShowF0 = view.ShowF0;
+        Canvas.F0Height = view.F0Height;
+        Canvas.SetS = view.SetS;
+        Canvas.SetP = view.SetP;
+        Canvas.AllowNegativeO = view.AllowNegativeO;
+        Canvas.BlankBroom = view.BlankBroom;
+        Canvas.TimingAdjustMode = view.TimingAdjustMode;
+        Canvas.ClickPlayRangeMode = view.ClickPlayRangeMode;
+        Canvas.TimeAxisBars = view.TimeAxisBars;
+        Canvas.Bpm = view.Bpm > 0 ? view.Bpm : 120;
+        Canvas.BpmOffsetSeconds = view.BpmOffset;
+        _cutBlankEnabled = view.CutBlankEnabled;
+        _alpha = view.Alpha is > 0 and <= 1 ? view.Alpha : 1;
+        Opacity = _alpha;
+        Topmost = view.AlwaysOnTop;
+        ParamTable.KeepOtherParamsAbsolute = view.SetS;
+        SyncShowMenuChecks();
+        if (_axisSecondItem is not null && _axisBarItem is not null)
+        {
+            _axisSecondItem.IsChecked = !Canvas.TimeAxisBars;
+            _axisBarItem.IsChecked = Canvas.TimeAxisBars;
+        }
+
         Canvas.RefreshColors();
+    }
+
+    /// <summary>
+    /// 把当前界面状态写回 <see cref="_settings"/>.View（旧版 Exit → saveSettings）。
+    /// 在退出与“保存初始化文件”前调用，保证下次启动能恢复面板显隐/高度、BPM 等。
+    /// </summary>
+    private void CaptureViewState()
+    {
+        _settings ??= SettingsStore.Load();
+        _settings.View ??= new ViewStateSettings();
+        var view = _settings.View;
+        view.ShowWave = Canvas.ShowWave;
+        view.WaveHeight = Canvas.WaveHeight;
+        view.ShowSpectrum = Canvas.ShowSpectrum;
+        view.SpectrumHeight = Canvas.SpectrumHeight;
+        view.ShowPower = Canvas.ShowPower;
+        view.PowerHeight = Canvas.PowerHeight;
+        view.ShowF0 = Canvas.ShowF0;
+        view.F0Height = Canvas.F0Height;
+        view.SetS = Canvas.SetS;
+        view.SetP = Canvas.SetP;
+        view.AllowNegativeO = Canvas.AllowNegativeO;
+        view.BlankBroom = Canvas.BlankBroom;
+        view.CutBlankEnabled = _cutBlankEnabled;
+        view.TimingAdjustMode = Canvas.TimingAdjustMode;
+        view.ClickPlayRangeMode = Canvas.ClickPlayRangeMode;
+        view.TimeAxisBars = Canvas.TimeAxisBars;
+        view.Bpm = Canvas.Bpm;
+        view.BpmOffset = Canvas.BpmOffsetSeconds;
+        view.Alpha = _alpha;
+        view.AlwaysOnTop = Topmost;
     }
 
     private async void OpenSettings()
@@ -2314,9 +2481,30 @@ public partial class MainWindow : Window
             return;
         }
 
-        var targets = dialog.Scope == ZeroCrossScope.SelectedRegion && _currentEntry is not null
-            ? new List<OtoEntry> { _currentEntry }
-            : _currentSet.File.Entries.ToList();
+        // 旧版 doZeroCross（proc-setParam.tcl:2396-2401）：非 all 模式遍历 getCurSelection，
+        // 逐行去重后处理；没有多选时退回当前行。
+        var entries = _currentSet.File.Entries;
+        List<OtoEntry> targets;
+        if (dialog.Scope == ZeroCrossScope.SelectedRegion)
+        {
+            targets = ParamTable.GetSelectedCells()
+                .Select(cell => cell.Row)
+                .Distinct()
+                .Where(row => row >= 0 && row < entries.Count)
+                .OrderBy(row => row)
+                .Select(row => entries[row])
+                .ToList();
+        }
+        else
+        {
+            targets = entries.ToList();
+        }
+
+        if (targets.Count == 0 && _currentEntry is not null)
+        {
+            targets.Add(_currentEntry);
+        }
+
         if (targets.Count == 0)
         {
             return;
@@ -2561,7 +2749,19 @@ public partial class MainWindow : Window
 
     private async void OpenBpm()
     {
-        var dialog = new BpmWindow("Sec.", "120", "0", "120", "0");
+        // 旧版 setBPMWindow（proc-setParam.tcl:2720-2796）直接读写 v(timeUnit)/v(bpm)/v(bpmOffset)，
+        // 打开时用当前值而不是写死 "Sec." / "120" / "0"。
+        _settings ??= SettingsStore.Load();
+        _settings.View ??= new ViewStateSettings();
+        var view = _settings.View;
+        view.TimeAxisBars = Canvas.TimeAxisBars;
+        view.Bpm = Canvas.Bpm;
+        view.BpmOffset = Canvas.BpmOffsetSeconds;
+
+        var unit = view.TimeAxisBars ? "Bar" : "Sec.";
+        var bpmText = view.Bpm.ToString("0.###", CultureInfo.InvariantCulture);
+        var offsetText = view.BpmOffset.ToString("0.###", CultureInfo.InvariantCulture);
+        var dialog = new BpmWindow(unit, bpmText, offsetText, bpmText, offsetText);
         if (await dialog.ShowDialog<bool>(this))
         {
             if (double.TryParse(dialog.Bpm, NumberStyles.Float, CultureInfo.InvariantCulture, out var bpm) && bpm > 0)
@@ -2574,7 +2774,18 @@ public partial class MainWindow : Window
                 Canvas.BpmOffsetSeconds = offset;
             }
 
-            Canvas.TimeAxisBars = true;
+            // 旧版 Redraw scale：时间轴单位跟随对话框里的 radio，不再无条件切到 Bar。
+            Canvas.TimeAxisBars = string.Equals(dialog.TimeUnit, "Bar", StringComparison.Ordinal);
+            view.TimeAxisBars = Canvas.TimeAxisBars;
+            view.Bpm = Canvas.Bpm;
+            view.BpmOffset = Canvas.BpmOffsetSeconds;
+            if (_axisSecondItem is not null && _axisBarItem is not null)
+            {
+                _axisSecondItem.IsChecked = !Canvas.TimeAxisBars;
+                _axisBarItem.IsChecked = Canvas.TimeAxisBars;
+            }
+
+            SettingsStore.TrySave(_settings);
             Canvas.InvalidateVisual();
         }
     }
@@ -2635,7 +2846,9 @@ public partial class MainWindow : Window
         _keyword = dialog.Keyword;
         _searchDirection = dialog.SDirection;
         _searchMatch = dialog.SMatch;
-        DoSearch(_keyword, _searchDirection == 0, _searchMatch == "sub");
+        // 旧版 v(sdirection)：1=下（Next），0=上（Prev），见 setParam.tcl:142 与
+        // doSearchParam（proc-setParam.tcl:4140-4145）。这里 forward=true 才是“向下”。
+        DoSearch(_keyword, _searchDirection != 0, _searchMatch == "sub");
     }
 
     private void DoSearch(string keyword, bool forward, bool partial)
@@ -2669,6 +2882,7 @@ public partial class MainWindow : Window
             return Hit(e.FileId) || Hit(e.Alias) || Hit(e.Comment);
         }
 
+        // 旧版 doSearchParamNext/Prev 的 direction：1 = 向下（行号递增），0 = 向上。
         var step = forward ? 1 : -1;
         for (var i = 1; i <= count; i++)
         {
@@ -2772,6 +2986,9 @@ public partial class MainWindow : Window
             HighPassCoefficients = estimateResources.HighPassCoefficients,
             LowPassCoefficients = estimateResources.LowPassCoefficients,
             OverlapPatterns = estimateResources.OverlapPatterns,
+            // 旧版 f0(min)/f0(max)：估计时 pYIN 的提取范围（proc-setParam.tcl:6262-6265）。
+            F0MinHz = _settings?.F0.MinHz ?? 60,
+            F0MaxHz = _settings?.F0.MaxHz ?? 800,
         };
 
         PushUndo();
@@ -2841,6 +3058,14 @@ public partial class MainWindow : Window
             _genAutoAdjustRen2, _genRen2Opt, _genRen2Pattern, _genSuffix, _genUseAliasMax,
             _genAliasMax, _genAliasRecList, _genUnderScoreMode);
         dialog.SaveDir = _currentSet?.Directory ?? string.Empty;
+        // 旧版 initGenParam2（proc-setParam.tcl:3319-3335）：读主表当前行的 O/P/C/E，
+        // 缺失的参数按 0 处理。
+        dialog.CurrentSettingProvider = () => _currentEntry is { } current
+            ? (current.O.IsEmpty ? 0 : current.O.Value,
+               current.P.IsEmpty ? 0 : current.P.Value,
+               current.C.IsEmpty ? 0 : current.C.Value,
+               current.E.IsEmpty ? 0 : current.E.Value)
+            : (0d, 0d, 0d, 0d);
         if (await dialog.ShowDialog<bool>(this))
         {
             _genBpm = dialog.Bpm;
@@ -2912,6 +3137,10 @@ public partial class MainWindow : Window
                 AliasMax = ParseInt(dialog.AliasMax),
                 UnderScoreMode = dialog.UnderScoreMode,
                 AutoAdjustRen = dialog.AutoAdjustRen != 0,
+                // 旧版 genParam(vLow)（proc-setParam.tcl:3430）：vLow 是功率阈值相对 aveP 的偏移量。
+                AutoAdjustRenVLowDb = ParseDouble(dialog.VLow, 5),
+                F0MinHz = _settings?.F0.MinHz ?? 60,
+                F0MaxHz = _settings?.F0.MaxHz ?? 800,
                 SearchRangeSeconds = ParseDouble(dialog.SRange, 300) / 1000d,
                 FileOrder = fileOrder,
             };
@@ -3660,8 +3889,8 @@ public partial class MainWindow : Window
         }
 
         var wasDirty = _dirty;
-        // 文件名是 oto 数据的一部分：先取快照，且只更新真正改成功的行。
-        var snapshot = Snapshot();
+        // 旧版 addUnderScore 在改名成功后 clearUndo（proc-setParam.tcl:1483）：
+        // 磁盘文件名已经变了，不能再撤销回“表内旧名 + 磁盘新名”的不一致状态。
         var renamed = 0;
         var failures = new List<string>();
         var mapping = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -3705,7 +3934,10 @@ public partial class MainWindow : Window
             }
         }
 
-        PushUndoSnapshot(snapshot);
+        // 旧版 clearUndo：改名不可撤销（失败行仍保留原名，见上面的 failures 分支）。
+        _undo.Clear();
+        _redo.Clear();
+        UpdateUndoMenu();
         ParamTable.Refresh();
         if (Canvas.WavPath is { } current)
         {
@@ -3855,6 +4087,13 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
+        // 旧版 Exit（proc-setParam.tcl:8720-8724）在退出时无条件保存 ini/初始化文件：
+        // 面板显隐、高度、setS/setP、BPM、alpha 等必须落盘，与是否有未保存的 oto 修改无关。
+        _settings ??= SettingsStore.Load();
+        _settings.View ??= new ViewStateSettings();
+        CaptureViewState();
+        SettingsStore.TrySave(_settings);
+
         if (_forceClose || !_dirty ||
             e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown)
         {
@@ -3990,8 +4229,23 @@ public partial class MainWindow : Window
         _uttPlaybackVersion++;
         _uttSequenceActive = false;
         var path = Canvas.WavPath;
-        AudioPlayback.Toggle(path);
+        AudioPlayback.Toggle(path, Canvas.Wav?.DurationSeconds ?? 0);
         SetStatus(AudioPlayback.IsPlaying ? T("playing...") : T("stopped"));
+    }
+
+    /// <summary>
+    /// 播放自然结束（旧版 snd play -command 回调）：状态栏复位成“stopped”。
+    /// AudioPlayback 在后台线程触发，这里切回 UI 线程。
+    /// </summary>
+    private void OnPlaybackEnded()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!AudioPlayback.IsPlaying)
+            {
+                SetStatus(T("stopped"));
+            }
+        });
     }
 
     private void PlayRange()
@@ -4431,15 +4685,36 @@ public partial class MainWindow : Window
             ClearAltLink();
         }
 
-        // Alt+F1 / Alt+F3：进入同 wav 联动模式；真正的增量在 OnCanvasValuesChanged 里应用。
+        // 旧版 KeyPressAltF（proc-setParam.tcl:10465-10484）：Alt+F1 立即 setParam S ... 1，
+        // Alt+F3 立即 setParam P ... 0 1；联动只在 setS==0 / setP==0 时生效（:8438-8440/:8496）。
         if (alt && !ctrl && e.Key is Key.F1 or Key.F3)
         {
-            StartAltLink(e.Key == Key.F1 ? ParamKind.S : ParamKind.P);
+            if (_pressedParamKind is not null)
+            {
+                // 旧版 pressedKey != "" 时直接忽略（吃掉键盘自动重复）。
+                e.Handled = true;
+                return;
+            }
+
+            var altKind = e.Key == Key.F1 ? ParamKind.S : ParamKind.P;
+            if (AltLinkEnabled(altKind))
+            {
+                StartAltLink(altKind);
+            }
+            else
+            {
+                ClearAltLink();
+            }
+
+            _pressedParamKind = altKind;
+            SetParamAtPointer(altKind);
             e.Handled = true;
             return;
         }
 
         // F1–F5：把鼠标位置设置为当前行的 S/O/P/C/E（无 Ctrl/Alt/Shift 时）。
+        // 旧版 KeyPressF（:10433-10449）：首次按下 pushUndo + 立即 setParam，之后 <Motion> 跟随；
+        // 自动重复（同一 kind 的 KeyDown）不再压栈，KeyUp 只清状态。
         if (!ctrl && !alt && !shift)
         {
             ParamKind? kind = e.Key switch
@@ -4453,6 +4728,13 @@ public partial class MainWindow : Window
             };
             if (kind is { } target)
             {
+                if (_pressedParamKind is not null)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
+                _pressedParamKind = target;
                 SetParamAtPointer(target);
                 e.Handled = true;
                 return;
@@ -4461,6 +4743,27 @@ public partial class MainWindow : Window
 
         if (ctrl)
         {
+            // P0：旧版 Ctrl+Alt+D 是 Tcl console 显隐（setParam.tcl:581-589），C# 没有 console
+            // 应当什么都不做；绝不能落到下面的 DeleteCurrentRow / 粘贴 / 插入分支。
+            // Ctrl+Alt 下只放行 Ctrl+Alt+P（播放 S–E）与 Ctrl+Alt+@（autoAdjustRen2sel，尚未接线）。
+            if (alt)
+            {
+                switch (e.Key)
+                {
+                    case Key.P:
+                        PlayRange();
+                        e.Handled = true;
+                        return;
+                    case Key.D2:
+                    case Key.OemTilde:
+                        // Ctrl+Alt+@（P1 #29 autoAdjustRen2sel）不吞，留给后续接线的处理方。
+                        return;
+                    default:
+                        e.Handled = true;
+                        return;
+                }
+            }
+
             switch (e.Key)
             {
                 case Key.F1:
@@ -4686,6 +4989,14 @@ public partial class MainWindow : Window
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
+        // 旧版 KeyReleaseF（proc-setParam.tcl:10454-10460）：pushUndo agn 把整段拖动合并成
+        // 一个撤销步并清 pressedKey。本实现的撤销是“按下时快照一次”，因此这里只需清状态。
+        if (_pressedParamKind is not null && e.Key is Key.F1 or Key.F2 or Key.F3 or Key.F4 or Key.F5)
+        {
+            _pressedParamKind = null;
+            ClearAltLink();
+        }
+
         // 旧版“松开 Alt 即退出联动”；松开 F1/F3 但 Alt 仍按住时保持联动。
         if (_altLinkKind is not null && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {

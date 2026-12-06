@@ -22,6 +22,12 @@ public sealed class SetParamSettings
 
     public PowerSettings Power { get; set; } = new();
 
+    /// <summary>
+    /// 旧版 <c>saveSettings</c> 里随 v() 一起保存的运行时状态
+    /// （面板显隐/高度、setS/setP、BPM、alpha 等），见 <see cref="ViewStateSettings"/>。
+    /// </summary>
+    public ViewStateSettings View { get; set; } = new();
+
     /// <summary>旧版 v(dirHistory)：最近打开的录音目录，最多 30 个。</summary>
     public List<string> RecentFolders { get; set; } = [];
 
@@ -35,6 +41,7 @@ public sealed class SetParamSettings
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(SetParamSettings))]
+[JsonSerializable(typeof(ViewStateSettings))]
 internal partial class SettingsJsonContext : JsonSerializerContext
 {
 }
