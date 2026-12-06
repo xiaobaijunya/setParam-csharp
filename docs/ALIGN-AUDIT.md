@@ -2904,9 +2904,15 @@ ctrl 分支里**不判 alt/shift**（除显式 `when`），因此下列冲突成
 - §4.1–§4.4、§4.6–§4.10 的语义**未被推翻**；本次只补实现。
 - §4.5 的“换行后选列 + 滚动”与 Tcl `jumpRec`（只滚动、列由调用方传入）有出入：按用户此前实测确认，**保留 C# 的“选列”行为**，本报告只记录原版差异，不修改。
 
-### 3.6 发布资产核对
+### 3.6 发布资产核对（已实测）
 
 - 仓库：`https://github.com/xiaobaijunya/setParam-csharp`
-- tag：`v1.1.9`；Actions 工作流 `.github/workflows/build-release.yml` 产出 `setParam-csharp-win-x64.zip`
-- 核对项：资产存在、大小 > 0、包内 `setParam.exe` 的 `FileVersion = 1.1.9.0`、含 5 个 tools 与 3 个 Estimate 资源 txt
-（具体下载/核对结果见提交说明与 Release 页面；若网络不可用，至少核对 API 中的资产大小 + 本地同参数 publish 的 `FileVersion`。）
+- 工作流：`.github/workflows/build-release.yml` → **success**（run [47680594579](https://github.com/xiaobaijunya/setParam-csharp/actions/runs/47680594579)，Build / Test / Publish / Package / Create Release 全绿）
+- Release：`v1.1.9`，tag 指向 `c34d201`
+- 资产：`setParam-csharp-win-x64.zip`，**44,623,416** 字节
+- 下载后 **SHA-256 = `07996cfaeefacee5231bb0c0c6b5f6c66e4cb51be84e22c9f9b411bb09c87dcb`**，与 GitHub Release API 的 `digest` **完全一致**
+- 解包核对：
+  - `setParam.exe` → `FileVersion = 1.1.9.0`、`ProductVersion = 1.1.9`
+  - `tools\` 含 5 个 exe（modifyPre / mfcc / frame / wavdump / window）+ 3 个 Estimate 资源（`hpf-2500-31.txt`、`lpf-4000-31.txt`、`estimate-ovlPattern.txt`）
+  - 根目录另有 `estimate-ovlPattern.txt`（csproj Content 的副产物）
+

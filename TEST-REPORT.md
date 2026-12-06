@@ -525,3 +525,9 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
 - `doGenParam` 的 F0 窗长仍为 0.02s（旧版 0.01s）；`preEstimateParam` 未传 HPF/LPF 滤波后的 wav。
 - `f0(checkVol/guideVol)` 试听音量仍硬编码。
 - 旧 `.tcl` 初始化文件、Tcl 插件宿主、真实 Audio I/O 按计划不做。
+
+### 13.5 Release 资产核对（v1.1.9）
+
+- Actions run [47680594579](https://github.com/xiaobaijunya/setParam-csharp/actions/runs/47680594579)：**success**。
+- Release 1.1.9 资产 setParam-csharp-win-x64.zip：44,623,416 字节；下载后 SHA-256 与 GitHub API 的 digest 一致（ 7996cfa...c87dcb）。
+- 解包：setParam.exe 的 FileVersion = 1.1.9.0；	ools\ 含 5 个工具 exe + hpf-2500-31.txt、lpf-4000-31.txt、estimate-ovlPattern.txt。
