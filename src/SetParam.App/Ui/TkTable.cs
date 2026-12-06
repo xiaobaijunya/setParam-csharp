@@ -288,12 +288,23 @@ public sealed class TkTable : UserControl
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
-        if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+        // 旧版 listboxScroll（proc-setParam.tcl:8892-8896）：yview scroll [expr -%D / 120] units。
+        // Windows 的 %D 一格是 ±120，即 1 行/格；Avalonia 的 Delta.Y 一格是 ±1，
+        // 所以等价的整数步长是 -(int)Delta.Y。旧版 Table 的 MouseWheel 没有 Shift 分支，
+        // 这里也不因 Shift 吞掉滚动。
+        var rows = (int)(-e.Delta.Y);
+        if (rows == 0 && e.Delta.Y != 0)
+        {
+            // 高精度滚轮的 |Delta| < 1 时截断会变成 0，按方向仍走一行。
+            rows = e.Delta.Y > 0 ? -1 : 1;
+        }
+
+        if (rows == 0)
         {
             return;
         }
 
-        SetFirstRow(_firstRow - (int)Math.Round(e.Delta.Y * 3));
+        SetFirstRow(_firstRow + rows);
         e.Handled = true;
     }
 
@@ -399,14 +410,21 @@ public sealed class TkTable : UserControl
         return result;
     }
 
+    /// <summary>
+    /// 复制当前选区为文本。与旧版 <c>copyCell</c>（proc-setParam.tcl:9479-9509）一致：
+    /// 每行（包括最后一行）都以 <c>\n</c> 结尾；整行选择/锚点在“音”标题列时包含 Voice 列（列 0）。
+    /// </summary>
     public string GetSelectionText(string delimiter)
     {
         var (r1, c1, r2, c2) = SelectionRect();
+        // 旧版 getCurSelection 返回 tktable 的 curselection；选中行标题时列 0（fid）也在其中。
+        var firstColumn = _rowSelect ? 0 : Math.Max(c1, 1);
+        var lastColumn = Math.Min(c2, ColumnCount - 1);
         var lines = new List<string>();
         for (var row = Math.Max(r1, 0); row <= Math.Min(r2, _entries.Count - 1); row++)
         {
             var fields = new List<string>();
-            for (var column = Math.Max(c1, 1); column <= Math.Min(c2, ColumnCount - 1); column++)
+            for (var column = firstColumn; column <= lastColumn; column++)
             {
                 fields.Add(CellText(_entries[row], column));
             }
@@ -414,37 +432,121 @@ public sealed class TkTable : UserControl
             lines.Add(string.Join(delimiter, fields));
         }
 
-        return string.Join('\n', lines);
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        // copyCell 在 c>=cR 的每一格后追加 "\n"，最后一行同样有。
+        return string.Join('\n', lines) + "\n";
     }
 
-    /// <summary>从当前选区左上角开始粘贴矩形文本。返回写入的单元格数。</summary>
+    /// <summary>
+    /// 从当前选区左上角开始粘贴矩形文本。返回写入的单元格数。
+    /// 与旧版 <c>pasteCell</c>（proc-setParam.tcl:9516-9613）一致：只在选区内按
+    /// <c>(r-pr)%cH</c> / <c>(c-pc)%cW</c> 平铺（1x1 源铺满整个选区），忽略末尾单个换行，
+    /// 并在粘贴 S 列时临时强制 <c>v(setS)=0</c>（保其它参数的数值、位置随动）。
+    /// </summary>
     public int PasteSelection(string text, string delimiter)
+        => PasteSelection(text, delimiter, out _);
+
+    /// <summary>
+    /// 同 <see cref="PasteSelection(string, string)"/>；<paramref name="needsConfirm"/> 为 true 表示
+    /// 复制块尺寸与选区尺寸不一致（且复制块不是 1x1），旧版此时会弹确认框（Tcl 9557-9566）。
+    /// 旧版默认按钮是“是”，这里照旧执行粘贴，由调用方决定是否改用 <paramref name="needsConfirm"/> 先询问。
+    /// </summary>
+    public int PasteSelection(string text, string delimiter, out bool needsConfirm)
+        => PasteSelection(text, delimiter, out needsConfirm, apply: true);
+
+    /// <summary>
+    /// 同 <see cref="PasteSelection(string, string, out bool)"/>；<paramref name="apply"/>=false 时
+    /// 只解析并判断是否需要确认，不写入任何单元格（供调用方先弹确认框，见旧版 Tcl 9556-9566）。
+    /// </summary>
+    public int PasteSelection(string text, string delimiter, out bool needsConfirm, bool apply)
     {
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        var (r1, c1, _, _) = SelectionRect();
-        var written = 0;
-        for (var rowOffset = 0; rowOffset < lines.Length; rowOffset++)
+        needsConfirm = false;
+        if (_entries.Count == 0)
         {
-            var row = r1 + rowOffset;
-            if (row < 0 || row >= _entries.Count)
-            {
-                break;
-            }
+            return 0;
+        }
 
-            var fields = lines[rowOffset].Split(delimiter);
-            for (var columnOffset = 0; columnOffset < fields.Length; columnOffset++)
-            {
-                var column = c1 + columnOffset;
-                if (column < 1 || column >= ColumnCount)
-                {
-                    continue;
-                }
+        // 旧版 regsub "\n$" 只去掉复制文本末尾的一个换行（copyCell 总会补一个）。
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        if (normalized.EndsWith('\n'))
+        {
+            normalized = normalized[..^1];
+        }
 
-                if (ApplyCellText(row, column, fields[columnOffset]))
+        var lines = normalized.Length == 0 ? [string.Empty] : normalized.Split('\n');
+        var clip = new List<string[]>(lines.Length);
+        foreach (var line in lines)
+        {
+            clip.Add(line.Length == 0 ? [string.Empty] : line.Split(delimiter));
+        }
+
+        // 旧版 cH/cW 由复制块决定；空行按 1 列处理（Tcl 9533-9544）。
+        var cH = clip.Count;
+        var cW = clip[0].Length > 0 ? clip[0].Length : 1;
+
+        var (r1, c1, r2, c2) = SelectionRect();
+        var firstRow = Math.Max(r1, 0);
+        var lastRow = Math.Min(r2, _entries.Count - 1);
+        var firstColumn = Math.Max(c1, 1);
+        var lastColumn = Math.Min(c2, ColumnCount - 1);
+        if (firstRow > lastRow || firstColumn > lastColumn)
+        {
+            return 0;
+        }
+
+        var pH = lastRow - firstRow + 1;
+        var pW = lastColumn - firstColumn + 1;
+
+        // 整行复制（含 Voice）再整行粘贴时，旧版的 pasteRegion 也包含列 0。
+        // C# 的列 0 是只读的文件名，写入它没有意义；这里跳过源矩阵的第 0 列，
+        // 让 8 列文本仍按 7 个数据列对齐（不弹“尺寸不一致”）。
+        var sourceOffset = _rowSelect && cW == ColumnCount ? 1 : 0;
+        var sourceWidth = cW - sourceOffset;
+        if (sourceWidth <= 0)
+        {
+            sourceOffset = 0;
+            sourceWidth = cW;
+        }
+
+        if ((cH != 1 || sourceWidth != 1) && (cH != pH || sourceWidth != pW))
+        {
+            needsConfirm = true;
+        }
+
+        if (!apply)
+        {
+            return 0;
+        }
+
+        var written = 0;
+        var keepBackup = KeepOtherParamsAbsolute;
+        // 旧版 pasteCell 对每个格子都临时 set v(setS) 0（Tcl 9598-9601）：
+        // 改 S 时其它参数的数值不变，绝对位置随 S 平移。
+        KeepOtherParamsAbsolute = false;
+        try
+        {
+            for (var row = firstRow; row <= lastRow; row++)
+            {
+                var cr = (row - firstRow) % cH;
+                var fields = clip[cr];
+                for (var column = firstColumn; column <= lastColumn; column++)
                 {
-                    written++;
+                    var cc = ((column - firstColumn) % sourceWidth) + sourceOffset;
+                    var value = cc < fields.Length ? fields[cc] : string.Empty;
+                    if (ApplyCellText(row, column, value, keepOtherParamsAbsolute: false))
+                    {
+                        written++;
+                    }
                 }
             }
+        }
+        finally
+        {
+            KeepOtherParamsAbsolute = keepBackup;
         }
 
         return written;
@@ -584,8 +686,19 @@ public sealed class TkTable : UserControl
         ApplyParsedValue(row, column, text, value);
     }
 
-    /// <summary>粘贴/批量操作直接写单元格。返回 false 表示数值非法。</summary>
+    /// <summary>
+    /// 批量改值/粘贴直接写单元格。返回 false 表示数值非法。
+    /// 旧版批量改值 <c>doChangeCell</c>（proc-setParam.tcl:1809-1837）只写 paramU 再
+    /// <c>paramU2paramS</c>，完全无视 <c>v(setS)</c>；粘贴 <c>pasteCell</c>（9598-9601）也固定
+    /// <c>v(setS)=0</c>。两者都是“其它参数数值不变、位置随动”，因此这里固定
+    /// <paramref name="keepOtherParamsAbsolute"/>=false；单格编辑走 <see cref="CommitEdit"/>，
+    /// 仍使用 <see cref="KeepOtherParamsAbsolute"/>。
+    /// </summary>
     public bool ApplyCellText(int row, int column, string text)
+        => ApplyCellText(row, column, text, keepOtherParamsAbsolute: false);
+
+    /// <summary>显式指定是否保持其它参数的绝对位置（单格编辑用 true）。</summary>
+    public bool ApplyCellText(int row, int column, string text, bool keepOtherParamsAbsolute)
     {
         if (row < 0 || row >= _entries.Count || column <= 0 || column >= ColumnCount)
         {
@@ -597,13 +710,15 @@ public sealed class TkTable : UserControl
             return false;
         }
 
-        ApplyParsedValue(row, column, text, value);
+        ApplyParsedValue(row, column, text, value, keepOtherParamsAbsolute);
         return true;
     }
 
-    private void ApplyParsedValue(int row, int column, string text, OtoValue value)
+    private void ApplyParsedValue(
+        int row, int column, string text, OtoValue value, bool? keepOtherParamsAbsolute = null)
     {
         var entry = _entries[row];
+        var keepAbsolute = keepOtherParamsAbsolute ?? KeepOtherParamsAbsolute;
         if (column == 1)
         {
             var oldS = entry.S.Value;
@@ -615,7 +730,7 @@ public sealed class TkTable : UserControl
                 : oldS + (entry.E.Value / -1000d);
 
             entry.S = value;
-            if (KeepOtherParamsAbsolute)
+            if (keepAbsolute)
             {
                 var newS = entry.S.Value;
                 entry.O = OtoValue.FromValue(oAbs - newS);

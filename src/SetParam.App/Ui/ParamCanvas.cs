@@ -21,6 +21,10 @@ public sealed class ParamCanvas : Control
     public const int YAxisWidth = 40;
     public const int TimeHeight = 20;
     public const int MinWaveHeight = 50;
+
+    /// <summary>旧版 v(wavehmin)/v(spechmin)/v(powhmin)/v(f0hmin) 统一为 50（globalVar.tcl:46/79/91/141）。</summary>
+    public const int MinPanelHeight = 50;
+
     public const int DefaultSpecHeight = 140;
     public const int DefaultPowHeight = 100;
     public const int DefaultF0Height = 100;
@@ -40,6 +44,8 @@ public sealed class ParamCanvas : Control
     private double _pitchFrameSeconds = 0.01;
     private double _pitchWindowSeconds = 0.01;
     private string _pitchMethod = "pYIN";
+    private double _pitchAnalysisMinHz = 60;
+    private double _pitchAnalysisMaxHz = 800;
     private double[] _powerValues = [];
     private double _powerMin;
     private double _powerMax;
@@ -67,21 +73,180 @@ public sealed class ParamCanvas : Control
 
     public OtoEntry? Entry => _entry;
 
-    public int WaveHeight { get; set; } = 100;
+    private int _waveHeight = 100;
+    private int _spectrumHeight;
+    private int _powerHeight;
+    private int _f0Height;
 
-    public int SpectrumHeight { get; set; }
+    // 旧版 v(wavehbackup)/v(spechbackup)/v(powhbackup)/v(f0hbackup)：
+    // 关掉面板前的高度，再打开时原样恢复（globalVar.tcl:45/78/92/142）。
+    private int _waveHeightBackup = 100;
+    private int _spectrumHeightBackup = DefaultSpecHeight;
+    private int _powerHeightBackup = DefaultPowHeight;
+    private int _f0HeightBackup = DefaultF0Height;
 
-    public int PowerHeight { get; set; }
+    private bool _showWave = true;
+    private bool _showSpectrum;
+    private bool _showPower;
+    private bool _showF0;
 
-    public int F0Height { get; set; }
+    // MainWindow（以及本类的右键菜单）沿用旧写法：先设 Show*，再写一次默认高度。
+    // 恢复备份后吞掉紧随其后的那一次“默认值写入”，否则恢复出来的高度会被立即覆盖。
+    // 波形高度不设这个守卫：MainWindow 写的是 Math.Max(100, 当前值)，随后 LayoutPanels 会按窗口重算。
+    private bool _justRestoredSpectrumHeight;
+    private bool _justRestoredPowerHeight;
+    private bool _justRestoredF0Height;
 
-    public bool ShowWave { get; set; } = true;
+    public int WaveHeight
+    {
+        get => _waveHeight;
+        set
+        {
+            if (!_showWave && value > 0) return;
+            _waveHeight = NormalizeHeight(value);
+            if (_showWave) _waveHeightBackup = _waveHeight;
+        }
+    }
 
-    public bool ShowSpectrum { get; set; }
+    public int SpectrumHeight
+    {
+        get => _spectrumHeight;
+        set
+        {
+            if (_justRestoredSpectrumHeight)
+            {
+                _justRestoredSpectrumHeight = false;
+                if (value == DefaultSpecHeight) return;
+            }
 
-    public bool ShowPower { get; set; }
+            if (!_showSpectrum && value > 0) return;
+            _spectrumHeight = NormalizeHeight(value);
+            if (_showSpectrum) _spectrumHeightBackup = _spectrumHeight;
+        }
+    }
 
-    public bool ShowF0 { get; set; }
+    public int PowerHeight
+    {
+        get => _powerHeight;
+        set
+        {
+            if (_justRestoredPowerHeight)
+            {
+                _justRestoredPowerHeight = false;
+                if (value == DefaultPowHeight) return;
+            }
+
+            if (!_showPower && value > 0) return;
+            _powerHeight = NormalizeHeight(value);
+            if (_showPower) _powerHeightBackup = _powerHeight;
+        }
+    }
+
+    public int F0Height
+    {
+        get => _f0Height;
+        set
+        {
+            if (_justRestoredF0Height)
+            {
+                _justRestoredF0Height = false;
+                if (value == DefaultF0Height) return;
+            }
+
+            if (!_showF0 && value > 0) return;
+            _f0Height = NormalizeHeight(value);
+            if (_showF0) _f0HeightBackup = _f0Height;
+        }
+    }
+
+    private static int NormalizeHeight(int value) => value <= 0 ? 0 : Math.Max(MinPanelHeight, value);
+
+    public bool ShowWave
+    {
+        get => _showWave;
+        set
+        {
+            if (value == _showWave) return;
+            _showWave = value;
+            if (value)
+            {
+                _waveHeight = Math.Max(MinPanelHeight, _waveHeightBackup);
+            }
+            else
+            {
+                if (_waveHeight > 0) _waveHeightBackup = _waveHeight;
+                _waveHeight = 0;
+            }
+
+            InvalidateVisual();
+        }
+    }
+
+    public bool ShowSpectrum
+    {
+        get => _showSpectrum;
+        set
+        {
+            if (value == _showSpectrum) return;
+            _showSpectrum = value;
+            if (value)
+            {
+                _spectrumHeight = Math.Max(MinPanelHeight, _spectrumHeightBackup);
+                _justRestoredSpectrumHeight = true;
+            }
+            else
+            {
+                if (_spectrumHeight > 0) _spectrumHeightBackup = _spectrumHeight;
+                _spectrumHeight = 0;
+            }
+
+            InvalidateVisual();
+        }
+    }
+
+    public bool ShowPower
+    {
+        get => _showPower;
+        set
+        {
+            if (value == _showPower) return;
+            _showPower = value;
+            if (value)
+            {
+                _powerHeight = Math.Max(MinPanelHeight, _powerHeightBackup);
+                _justRestoredPowerHeight = true;
+            }
+            else
+            {
+                if (_powerHeight > 0) _powerHeightBackup = _powerHeight;
+                _powerHeight = 0;
+            }
+
+            InvalidateVisual();
+        }
+    }
+
+    public bool ShowF0
+    {
+        get => _showF0;
+        set
+        {
+            if (value == _showF0) return;
+            _showF0 = value;
+            if (value)
+            {
+                _f0Height = Math.Max(MinPanelHeight, _f0HeightBackup);
+                _justRestoredF0Height = true;
+            }
+            else
+            {
+                if (_f0Height > 0) _f0HeightBackup = _f0Height;
+                _f0Height = 0;
+            }
+
+            InvalidateVisual();
+        }
+    }
 
     /// <summary>闁哄唲鍛暭 v(waveScale)闁?2768 闁搞儱鎼悾楣冪嵁閸涱厼顔婇柨?=闁煎浜滄慨鈺呭Υ?/summary>
     public int WaveScale { get; set; } = 32768;
@@ -127,6 +292,12 @@ public sealed class ParamCanvas : Control
 
     public double F0MaxHz { get; set; } = 400;
 
+    /// <summary>旧版 <c>f0(min)</c>：F0 提取范围下限，独立于显示范围 <see cref="F0MinHz"/>。</summary>
+    public double F0AnalysisMinHz { get; set; } = 60;
+
+    /// <summary>旧版 <c>f0(max)</c>：F0 提取范围上限，独立于显示范围 <see cref="F0MaxHz"/>。</summary>
+    public double F0AnalysisMaxHz { get; set; } = 800;
+
     public bool F0FixRange { get; set; } = true;
 
     public double F0FrameSeconds { get; set; } = 0.01;
@@ -156,7 +327,10 @@ public sealed class ParamCanvas : Control
 
     public Color F0Color { get; set; } = Colors.Blue;
 
-    /// <summary>半音横线颜色（旧版 v(toneLineColor)）；黑键 0x80、白键不透明。</summary>
+    /// <summary>
+    /// 旧版 v(toneLineColor)。旧版 showToneLine 的绘制（proc-setParam.tcl:8017-8021）用的其实是
+    /// 硬编码色（8015 的 toneLineColor 被注释掉了），因此本属性仅为设置项/主窗口兼容而保留，不参与绘制。
+    /// </summary>
     public Color ToneLineColor { get; set; } = Color.FromRgb(0xFF, 0xFF, 0xF0);
 
     public Color TargetF0Color { get; set; } = Colors.Red;
@@ -194,7 +368,13 @@ public sealed class ParamCanvas : Control
     /// <summary>面板显隐/高度变化后请求主窗口重新布局（<c>LayoutPanels</c>）。</summary>
     public event Action? HeightRequested;
 
-    public int TotalHeight => WaveHeight + SpectrumHeight + PowerHeight + F0Height + TimeHeight;
+    /// <summary>可见面板高度之和 + 时间轴；面板隐藏时高度不计入（旧版 Redraw 的 cHeight 同义）。</summary>
+    public int TotalHeight =>
+        (ShowWave ? WaveHeight : 0) +
+        (ShowSpectrum ? SpectrumHeight : 0) +
+        (ShowPower ? PowerHeight : 0) +
+        (ShowF0 ? F0Height : 0) +
+        TimeHeight;
 
     public double PixelsPerSecond
     {
@@ -567,7 +747,8 @@ public sealed class ParamCanvas : Control
         var hasE = !entry.E.IsEmpty;
         var pps = PixelsPerSecond;
         double X(double seconds) => plotLeft + ((seconds - _scrollSeconds) * pps);
-        var ylow = WaveHeight + SpectrumHeight + PowerHeight + F0Height;
+        var ylow = (ShowWave ? WaveHeight : 0) + (ShowSpectrum ? SpectrumHeight : 0) +
+                   (ShowPower ? PowerHeight : 0) + (ShowF0 ? F0Height : 0);
 
         var sx = X(values.S);
         var ex = X(values.E);
@@ -749,16 +930,20 @@ public sealed class ParamCanvas : Control
         double MapY(double value)
             => top + height - 2 - ((value - min) / (max - min) * (height - 4));
 
-        // 旧版 f0(showToneLine)：每个半音一条横线，黑键 0x80 透明度 + 白键不透明，
-        // RGB 使用设置里的 ToneLineColor。
+        // 旧版 f0(showToneLine)（proc-setParam.tcl:8015-8021）：每个半音一条横线，
+        // 黑键 #50c0f0 + stipple gray50（≈0x80 透明度），白键 #f0c0a0 不透明。
+        // 同一段的 $v(toneLineColor)（8015）在旧版里是被注释掉的，因此这里按旧版硬编码，
+        // ToneLineColor 属性保留给 MainWindow/Settings 写入，但不再影响这两条参考线。
         if (F0ShowToneLines)
         {
-            var rgb = ((uint)ToneLineColor.R << 16) | ((uint)ToneLineColor.G << 8) | ToneLineColor.B;
+            const uint blackKeyRgb = 0x50C0F0;
+            const uint whiteKeyRgb = 0xF0C0A0;
             for (var semitone = Math.Ceiling(min); semitone <= max; semitone++)
             {
                 var y = MapY(semitone);
                 var pitchClass = ((int)semitone % 12 + 12) % 12;
                 var isBlackKey = pitchClass is 1 or 3 or 6 or 8 or 10;
+                var rgb = isBlackKey ? blackKeyRgb : whiteKeyRgb;
                 var argb = F0Display.ToneLineArgb(rgb, isBlackKey);
                 var color = Color.FromArgb(
                     (byte)(argb >> 24),
@@ -1093,13 +1278,18 @@ public sealed class ParamCanvas : Control
             var cacheValid = ReferenceEquals(_pitchSourceWav, wav) &&
                              Math.Abs(_pitchFrameSeconds - F0FrameSeconds) < 1e-9 &&
                              Math.Abs(_pitchWindowSeconds - F0WindowSeconds) < 1e-9 &&
+                             Math.Abs(_pitchAnalysisMinHz - F0AnalysisMinHz) < 1e-9 &&
+                             Math.Abs(_pitchAnalysisMaxHz - F0AnalysisMaxHz) < 1e-9 &&
                              string.Equals(_pitchMethod, F0Method, StringComparison.OrdinalIgnoreCase);
             if (!cacheValid)
             {
                 var frame = F0FrameSeconds;
                 var window = F0WindowSeconds;
                 var method = F0Method;
-                var series = await Task.Run(() => PitchRenderer.EstimateF0Series(wav, frame, window, method));
+                var minHz = F0AnalysisMinHz;
+                var maxHz = F0AnalysisMaxHz;
+                var series = await Task.Run(() => PitchRenderer.EstimateF0Series(
+                    wav, frame, window, method, minHz, maxHz));
                 if (version != _analysisVersion)
                 {
                     return;
@@ -1110,6 +1300,8 @@ public sealed class ParamCanvas : Control
                 _pitchSourceWav = wav;
                 _pitchFrameSeconds = frame;
                 _pitchWindowSeconds = window;
+                _pitchAnalysisMinHz = minHz;
+                _pitchAnalysisMaxHz = maxHz;
                 _pitchMethod = method;
             }
         }
@@ -1155,16 +1347,41 @@ public sealed class ParamCanvas : Control
         var s = entry.S.Value / 1000d;
         var o = s + (entry.O.Value / 1000d);
         var p = s + (entry.P.Value / 1000d);
-        var c = s + (entry.C.Value / 1000d);
+        // 空 C/E 表示“该参数不存在”，不参与夹取（proc-setParam.tcl:8553/8556/8573/8576/8593/8599
+        // 的 [array names paramS ...] 守卫）。C 用 +∞ 表示无上界；E 用文件末尾。
+        var c = entry.C.IsEmpty ? double.PositiveInfinity : s + (entry.C.Value / 1000d);
 
         // 记法在拖动开始时锁定（_writePositiveE），否则负记法条目一旦被写成正值，
         // 下一帧这里按符号判定就会翻成正记法，右边界瞬间跳到文件末尾。
         var positiveE = _dragKind is not null ? _writePositiveE : EffectivePositiveE;
-        var e = positiveE ? length - (entry.E.Value / 1000d) : s + (entry.E.Value / -1000d);
+        var e = entry.E.IsEmpty
+            ? length
+            : positiveE ? length - (entry.E.Value / 1000d) : s + (entry.E.Value / -1000d);
         return new ParamValues(s, o, p, c, e, !positiveE);
     }
 
-    private void WriteValues(ParamValues values, bool positiveE)
+    /// <summary>
+    /// 把 <see cref="ReadValues"/> 的“无约束”标记（C=+∞）折算成约束函数能安全使用的有限值，
+    /// 并处理“拖动原本为空的 C”这一情况（旧版 setParam 8497-8498 + 8612 会把它创建在拖动位置）。
+    /// </summary>
+    private static ParamValues ForConstraints(
+        ParamValues values, ParamKind kind, double seconds, ParamConstraintOptions options)
+    {
+        var input = values;
+        if (double.IsPositiveInfinity(input.C))
+        {
+            input = input with { C = options.SoundLength };
+        }
+
+        if (kind == ParamKind.C && double.IsPositiveInfinity(values.C))
+        {
+            input = input with { C = Math.Clamp(seconds, 0, options.SoundLength) };
+        }
+
+        return input;
+    }
+
+    private void WriteValues(ParamValues values, bool positiveE, ParamKind? changedKind = null)
     {
         var entry = _entry!;
 
@@ -1174,13 +1391,31 @@ public sealed class ParamCanvas : Control
             : seconds * 1000d;
 
         var sMs = ToMs(values.S);
-        entry.S = OtoValue.FromValue(sMs);
-        entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
-        entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
-        entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
 
-        // E 原本是空的（该行没有右空白值）就不要凭空造一个出来。
-        if (!entry.E.IsEmpty)
+        // 旧版 paramS2paramU（proc-setParam.tcl:8369-8374）只写 paramS 里存在的字段：
+        // 原本空的 O/P/C/E 保持空，只有本次被拖动/输入的字段才允许新建（如拖 C 写 C）。
+        if (!entry.S.IsEmpty || changedKind == ParamKind.S)
+        {
+            entry.S = OtoValue.FromValue(sMs);
+        }
+
+        if (!entry.O.IsEmpty || changedKind == ParamKind.O)
+        {
+            entry.O = OtoValue.FromValue(ToMs(values.O) - sMs);
+        }
+
+        if (!entry.P.IsEmpty || changedKind == ParamKind.P)
+        {
+            entry.P = OtoValue.FromValue(ToMs(values.P) - sMs);
+        }
+
+        if (!entry.C.IsEmpty || changedKind == ParamKind.C)
+        {
+            entry.C = OtoValue.FromValue(ToMs(values.C) - sMs);
+        }
+
+        // E 原本是空的（该行没有右空白值）就不要凭空造一个出来；拖 E 时允许新建。
+        if (!entry.E.IsEmpty || changedKind == ParamKind.E)
         {
             entry.E = OtoValue.FromValue(RightBlankNotation.EncodeWrite(
                 values.S, values.E, _wav!.DurationSeconds, positiveE, IntegerMilliseconds));
@@ -1223,7 +1458,7 @@ public sealed class ParamCanvas : Control
             {
                 EditStarted?.Invoke();
                 var values = ReadValues();
-                var result = ParamConstraints.Apply(values, ParamKind.P, seconds, new ParamConstraintOptions
+                var options = new ParamConstraintOptions
                 {
                     SoundLength = _wav.DurationSeconds,
                     PushOthers = BlankBroom,
@@ -1231,8 +1466,10 @@ public sealed class ParamCanvas : Control
                     MovePMovesOthers = SetP == false,
                     AllowNegativeO = AllowNegativeO,
                     IntegerMilliseconds = IntegerMilliseconds,
-                });
-                WriteValues(result, EffectivePositiveE);
+                };
+                var result = ParamConstraints.Apply(
+                    ForConstraints(values, ParamKind.P, seconds, options), ParamKind.P, seconds, options);
+                WriteValues(result, EffectivePositiveE, ParamKind.P);
                 EntryValuesChanged?.Invoke();
                 InvalidateVisual();
                 e.Handled = true;
@@ -1241,10 +1478,19 @@ public sealed class ParamCanvas : Control
 
             if (ClickPlayRangeMode)
             {
+                // 旧版 clickPlayRange（proc-setParam.tcl:4514-4525）只让 paramS 里实际存在的
+                // S/C/E/P/O 参与左右最近点计算；S 始终参与，空字段不参与。
                 var values = ReadValues();
+                var entry = _entry;
+                var candidates = new List<double>(5) { values.S };
+                if (!entry.O.IsEmpty) candidates.Add(values.O);
+                if (!entry.P.IsEmpty) candidates.Add(values.P);
+                if (!entry.C.IsEmpty) candidates.Add(values.C);
+                if (!entry.E.IsEmpty) candidates.Add(values.E);
+
                 var left = 0d;
                 var right = _wav.DurationSeconds;
-                foreach (var candidate in new[] { values.S, values.O, values.P, values.C, values.E })
+                foreach (var candidate in candidates)
                 {
                     if (candidate <= seconds && candidate > left)
                     {
@@ -1288,10 +1534,12 @@ public sealed class ParamCanvas : Control
         }
 
         var seconds = Math.Clamp(SecondsAt(x), 0, _wav.DurationSeconds);
+        var kind = _dragKind.Value;
         var values = ReadValues();
-        var result = ParamConstraints.Apply(values, _dragKind.Value, seconds, BuildConstraintOptions(_dragKind.Value));
+        var options = BuildConstraintOptions(kind);
+        var result = ParamConstraints.Apply(ForConstraints(values, kind, seconds, options), kind, seconds, options);
 
-        WriteValues(result, _writePositiveE);
+        WriteValues(result, _writePositiveE, kind);
         EntryValuesChanged?.Invoke();
         InvalidateVisual();
     }
@@ -1350,7 +1598,8 @@ public sealed class ParamCanvas : Control
 
     /// <summary>
     /// 旧版 Control+Shift+滚轮：按鼠标所在面板调整高度 ±<paramref name="delta"/>px。
-    /// 只改自身字段并重绘；高度不小于 20；其它面板变高时从波形高度里扣，保证总高度不超过画布高度。
+    /// 只改自身字段并重绘；高度不小于 <see cref="MinPanelHeight"/>（旧版 *hmin=50）；
+    /// 其它面板变高时从波形高度里扣，保证总高度不超过画布高度。
     /// </summary>
     private void AdjustPanelHeight(double y, int delta)
     {
@@ -1379,7 +1628,7 @@ public sealed class ParamCanvas : Control
             return;
         }
 
-        var next = Math.Max(20, current + delta);
+        var next = Math.Max(MinPanelHeight, current + delta);
         if (next == current)
         {
             return;
@@ -1397,7 +1646,7 @@ public sealed class ParamCanvas : Control
             }
 
             var newWaveHeight = WaveHeight - over;
-            if (newWaveHeight < 20)
+            if (newWaveHeight < MinPanelHeight)
             {
                 return;
             }
@@ -1507,8 +1756,9 @@ public sealed class ParamCanvas : Control
 
         EditStarted?.Invoke();
         var values = ReadValues();
-        var result = ParamConstraints.Apply(values, kind, seconds, BuildConstraintOptions(kind));
-        WriteValues(result, EffectivePositiveE);
+        var options = BuildConstraintOptions(kind);
+        var result = ParamConstraints.Apply(ForConstraints(values, kind, seconds, options), kind, seconds, options);
+        WriteValues(result, EffectivePositiveE, kind);
         EntryValuesChanged?.Invoke();
         InvalidateVisual();
         return true;
@@ -1702,7 +1952,10 @@ public sealed class ParamCanvas : Control
         }
 
         var values = ReadValues();
-        return (values.S, values.O, values.P, values.C, values.E);
+        // C 为空时 ReadValues 用 +∞ 表示“无约束”（内部哨兵），不要泄漏给主窗口的
+        // Math.Clamp/取帧计算；空字段对调用方按 NaN（= 无此参数）表达，由主窗口走默认值。
+        static double FiniteOrNaN(double value) => double.IsFinite(value) ? value : double.NaN;
+        return (values.S, values.O, values.P, FiniteOrNaN(values.C), values.E);
     }
 
     public (int StartFrame, int EndFrame)? GetPlayRange()
