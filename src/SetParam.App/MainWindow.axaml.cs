@@ -108,6 +108,15 @@ public partial class MainWindow : Window
     private ParamKind? _pressedParamKind;
     private MenuItem? _axisSecondItem;
     private MenuItem? _axisBarItem;
+
+    /// <summary>旧版 v(autoBackup)（globalVar.tcl:164）：自动备份间隔，单位分钟。</summary>
+    private const int AutoBackupMinutes = 5;
+
+    /// <summary>旧版 v(backupParamFile)：当前声库目录下的 setParam-backup.ini。</summary>
+    private string? _backupParamFile;
+
+    /// <summary>旧版 after ... doAutoBackup（proc-setParam.tcl:7201-7202）。</summary>
+    private DispatcherTimer? _autoBackupTimer;
     private readonly MenuItem _showWaveItem;
     private readonly MenuItem _showSpectrumItem;
     private readonly MenuItem _showPowerItem;
@@ -182,12 +191,32 @@ public partial class MainWindow : Window
             SetStatus(T("playing nearest range..."));
         };
 
+        // 画布右键菜单 / y 轴发出的请求（旧版 PopUpMenu、$cYaxis bind）。
+        Canvas.BpmSettingsRequested += OpenBpm;
+        Canvas.AlphaSettingsRequested += OpenAlpha;
+        Canvas.AlwaysOnTopRequested += value =>
+        {
+            Topmost = value;
+            if (_settings is not null)
+            {
+                _settings.View.AlwaysOnTop = value;
+            }
+        };
+        Canvas.SetSPChanged += SyncSetSPChecks;
+        Canvas.TimeAxisChanged += SyncTimeAxisChecks;
+
         SaveDirButton.Click += async (_, _) => await ChooseFolder();
         SaveDirPickButton.Click += async (_, _) => await ChooseFolder();
 
         // F10 在 Windows/Avalonia 里默认被菜单栏吃掉（"激活菜单栏"），OnKeyDown 收不到，
         // 所以用隧道阶段先截获 F10 = 测试合成。
         AddHandler(KeyDownEvent, OnTunnelKeyDown, RoutingStrategies.Tunnel);
+
+        // 旧版 procDnd + setParam.tcl:898 `dnd bindtarget . text/uri-list <Drop>`：
+        // 整个主窗口接受文件/目录拖放。
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DropEvent, OnDrop);
 
         TimeScroll.ValueChanged += (_, _) =>
         {
@@ -208,7 +237,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnAfterFirstRender()
+    private async void OnAfterFirstRender()
     {
         StartupProbe.WriteLog();
         _settings = SettingsStore.Load();
@@ -225,7 +254,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                LoadVoicebank(recent);
+                if (!await LoadVoicebank(recent))
+                {
+                    return;
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
@@ -247,7 +279,7 @@ public partial class MainWindow : Window
 
         if (AppCommandLine.VoicebankPath is { } voicebank && Directory.Exists(voicebank))
         {
-            LoadVoicebank(voicebank);
+            await LoadVoicebank(voicebank);
         }
 
         AppServices.VLabeler?.SetHandler(request =>
@@ -506,6 +538,23 @@ public partial class MainWindow : Window
         Canvas.InvalidateVisual();
     }
 
+    /// <summary>y 轴左键切换 Sec./Bar 后，同步 Show → Time Axis 的单选状态。</summary>
+    private void SyncTimeAxisChecks()
+    {
+        if (_axisSecondItem is not null)
+        {
+            _axisSecondItem.IsChecked = !Canvas.TimeAxisBars;
+        }
+
+        if (_axisBarItem is not null)
+        {
+            _axisBarItem.IsChecked = Canvas.TimeAxisBars;
+        }
+
+        SyncTimeScroll();
+        Canvas.InvalidateVisual();
+    }
+
     /// <summary>
     /// 旧版 <c>changeE</c>：切换右空白的正/负记法，并在必要时把已有 E 值换算过去。
     /// choice：0 = 保持绝对位置只改写法；1 = 只变符号（位置跟着变）；2 = 不转换。
@@ -655,7 +704,7 @@ public partial class MainWindow : Window
             {
                 if (await ConfirmDiscardEdits())
                 {
-                    LoadVoicebank(path);
+                    await LoadVoicebank(path);
                 }
             }));
         }
@@ -674,7 +723,7 @@ public partial class MainWindow : Window
             {
                 if (await ConfirmDiscardEdits())
                 {
-                    LoadVoicebank(path);
+                    await LoadVoicebank(path);
                 }
             }));
         }
@@ -913,6 +962,46 @@ public partial class MainWindow : Window
         data.Add(item);
         await clipboard.SetDataAsync(data);
         SetStatus(T("copied: {0}", text));
+    }
+
+    /// <summary>
+    /// 旧版 Ctrl+x（setParam.tcl:860）：<c>copyCell %W "," ; doChangeCell 0 "" 1 ""</c>，
+    /// 即先复制选区，再把选中单元格清空；整个操作只产生一个撤销帧。
+    /// </summary>
+    private async Task CutCellText()
+    {
+        if (_currentSet is null)
+        {
+            return;
+        }
+
+        var cells = ParamTable.GetSelectedCells();
+        await CopyCellText(",");
+        if (cells.Count == 0)
+        {
+            return;
+        }
+
+        PushUndo();
+        var cleared = 0;
+        foreach (var (row, column) in cells)
+        {
+            // 列 0 是只读的 Voice 列；ApplyCellText 只接受 1..7。
+            if (column > 0 && ParamTable.ApplyCellText(row, column, string.Empty))
+            {
+                cleared++;
+            }
+        }
+
+        ParamTable.Refresh();
+        if (_currentEntry is not null)
+        {
+            Canvas.SetEntry(_currentEntry);
+            Canvas.RefreshEntry();
+        }
+
+        SetDirty(true);
+        SetStatus(T("cleared {0} cells", cleared));
     }
 
     private async Task PasteCellText(string delimiter)
@@ -1373,10 +1462,284 @@ public partial class MainWindow : Window
         Focus();
     }
 
-    private void LoadVoicebank(string root)
+    // ------------------------------------------------------------------
+    // 拖放（A2-1）：procDnd（proc-setParam.tcl:863-894）+ setParam.tcl:898
+    // ------------------------------------------------------------------
+
+    private void OnDragOver(object? sender, DragEventArgs e)
     {
+        e.DragEffects = e.DataTransfer.TryGetFiles() is { Length: > 0 }
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        var files = e.DataTransfer.TryGetFiles();
+        if (files is not { Length: > 0 })
+        {
+            return;
+        }
+
+        var path = files[0].TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+        {
+            await HandleDroppedPath(path);
+        }
+    }
+
+    /// <summary>
+    /// 旧版 <c>procDnd</c>（proc-setParam.tcl:873-893）：
+    /// 目录 → 以目录为声库加载；<c>*.ini</c> → 以父目录为声库并定位到该 set；
+    /// 普通文件 → 用其所在目录。
+    /// </summary>
+    private async Task HandleDroppedPath(string path)
+    {
+        if (!await ConfirmDiscardEdits())
+        {
+            return;
+        }
+
+        string? directory = null;
+        string? otoPath = null;
+        if (Directory.Exists(path))
+        {
+            directory = path;
+        }
+        else if (path.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+        {
+            // 旧版正则 {\.ini$}（-nocase）：只按扩展名判断，不要求文件确实存在。
+            directory = Path.GetDirectoryName(path);
+            otoPath = path;
+        }
+        else if (File.Exists(path))
+        {
+            directory = Path.GetDirectoryName(path);
+        }
+
+        if (string.IsNullOrEmpty(directory))
+        {
+            return;
+        }
+
+        if (otoPath is not null)
+        {
+            // 旧版 makeRecListFromDir 0 + readParamFile $obj（:881-884）。
+            if (!await StartAutoBackupAsync(directory))
+            {
+                return;
+            }
+
+            LoadOtoInDirectory(directory, otoPath);
+            return;
+        }
+
+        await LoadVoicebank(directory);
+    }
+
+    // ------------------------------------------------------------------
+    // 自动备份（A2-2）：startAutoBackup/stopAutoBackup/doAutoBackup
+    // （proc-setParam.tcl:7183-7230；间隔默认 v(autoBackup)=5，globalVar.tcl:164）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 旧版 <c>startAutoBackup</c>（proc-setParam.tcl:7183-7204）：切换目录时若
+    /// <c>$saveDir/setParam-backup.ini</c> 已存在，提示“上次异常退出”，
+    /// 默认按钮是“Exit setParam”（打开备份所在文件夹后退出）；
+    /// 另一个按钮删除备份并继续。返回 false 表示用户选择退出。
+    /// </summary>
+    private async Task<bool> StartAutoBackupAsync(string directory)
+    {
+        StopAutoBackup();
+        if (string.IsNullOrEmpty(directory))
+        {
+            return true;
+        }
+
+        _backupParamFile = Path.Combine(directory, "setParam-backup.ini");
+        if (File.Exists(_backupParamFile))
+        {
+            var exit = await PromptBackupRecoveryAsync();
+            if (exit)
+            {
+                OpenFolderInExplorer(directory);
+                // 旧版此分支直接 exit（:7192-7197），不删除备份——备份要留给用户手工改名恢复。
+                // 这里先清掉路径，避免 OnClosing 的 StopAutoBackup 把刚发现的备份删掉。
+                _backupParamFile = null;
+                _forceClose = true;
+                Close();
+                return false;
+            }
+
+            TryDeleteFile(_backupParamFile);
+        }
+
+        if (AutoBackupMinutes > 0)
+        {
+            _autoBackupTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(AutoBackupMinutes) };
+            _autoBackupTimer.Tick += (_, _) => DoAutoBackup();
+            _autoBackupTimer.Start();
+        }
+
+        return true;
+    }
+
+    /// <summary>旧版 <c>stopAutoBackup</c>（proc-setParam.tcl:7209-7217）：停表并删除备份。</summary>
+    private void StopAutoBackup()
+    {
+        _autoBackupTimer?.Stop();
+        _autoBackupTimer = null;
+        if (_backupParamFile is { } path && File.Exists(path))
+        {
+            TryDeleteFile(path);
+        }
+
+        _backupParamFile = null;
+    }
+
+    /// <summary>旧版 <c>doAutoBackup</c>（proc-setParam.tcl:7222-7230）：把当前 paramU 写入备份。</summary>
+    private void DoAutoBackup()
+    {
+        if (_backupParamFile is not { } path || _currentSet is null)
+        {
+            return;
+        }
+
+        try
+        {
+            // 旧版 saveParamFile $v(backupParamFile) 1；用 ToBytes 避免改动 SourcePath/注释文件。
+            File.WriteAllBytes(path, _currentSet.File.ToBytes());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus(T("auto backup failed: {0}", ex.Message));
+        }
+    }
+
+    /// <summary>旧版 tk_dialog（proc-setParam.tcl:7190-7191）：true = Exit setParam。</summary>
+    private async Task<bool> PromptBackupRecoveryAsync()
+    {
+        var dialog = new Window
+        {
+            Title = T("Confirmed"),
+            SizeToContent = SizeToContent.WidthAndHeight,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)),
+            FontFamily = new FontFamily("Tahoma"),
+            FontSize = 12,
+        };
+
+        var root = new Grid
+        {
+            Margin = new Thickness(16, 16, 16, 12),
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto),
+            },
+        };
+        root.Children.Add(new TextBlock
+        {
+            Text = T("A backup file is found. The program may have terminated irregularly last time. " +
+                     "In order to restore the previous state, move 'setParam-backup.ini' in the same " +
+                     "folder as oto.ini, and rename it to oto.ini (to overwrite existing one, if any)."),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 560,
+        });
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 16, 0, 0),
+        };
+        Grid.SetRow(panel, 1);
+        root.Children.Add(panel);
+
+        var exit = true;
+        var exitButton = new Button { Content = T("Exit setParam"), MinWidth = 96 };
+        exitButton.Click += (_, _) => { exit = true; dialog.Close(); };
+        panel.Children.Add(exitButton);
+        var continueButton = new Button
+        {
+            Content = T("Delete backup.ini and Continue Operation"),
+            MinWidth = 96,
+        };
+        continueButton.Click += (_, _) => { exit = false; dialog.Close(); };
+        panel.Children.Add(continueButton);
+
+        dialog.Content = root;
+        LocalizationService.Apply(dialog);
+        await dialog.ShowDialog(this);
+        // 旧版 tk_dialog 默认按钮索引 0 = "Exit setParam"；直接关闭窗口也按默认处理。
+        return exit;
+    }
+
+    private static void OpenFolderInExplorer(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = directory,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
+        {
+            // 打开资源管理器失败不影响退出流程。
+        }
+    }
+
+    /// <summary>
+    /// 旧版 <c>makeRecListFromDir</c>（proc-setParam.tcl:504-547）：切目录时先
+    /// <c>stopAutoBackup</c>，再以 <c>$saveDir/setParam-backup.ini</c> 重新
+    /// <c>startAutoBackup</c>。返回 false 表示用户在备份恢复提示里选择退出程序。
+    /// </summary>
+    private async Task<bool> LoadVoicebank(string root)
+    {
+        if (!await StartAutoBackupAsync(root))
+        {
+            return false;
+        }
+
         var scan = VoicebankLayout.LoadAll(root);
         _loadedSets = scan.Sets;
+
+        // 旧版 readParamFile（proc-setParam.tcl:7059-7101）：目录里有 wav、oto.ini 里没有对应行的，
+        // 补一条空参数行，避免新录音在表格里完全看不到。
+        var addedRows = 0;
+        var loadErrors = new List<string>(scan.Errors);
+        foreach (var loaded in scan.Sets)
+        {
+            try
+            {
+                var wavNames = Directory
+                    .EnumerateFiles(loaded.Directory, "*.wav", SearchOption.TopDirectoryOnly)
+                    .Select(Path.GetFileName)
+                    .Where(name => !string.IsNullOrEmpty(name))
+                    .Select(name => name!)
+                    .ToArray();
+                if (wavNames.Length > 0)
+                {
+                    addedRows += loaded.File.AddMissingWavEntries(loaded.Directory, wavNames);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                loadErrors.Add($"{loaded.Directory}: {ex.Message}");
+            }
+        }
+
         _scaleMenu?.Items.Clear();
         var first = scan.Sets.FirstOrDefault(s => s.File.Entries.Count > 0) ?? scan.Sets.FirstOrDefault();
         if (first is not null)
@@ -1388,6 +1751,17 @@ public partial class MainWindow : Window
         RememberRecent(root);
         RebuildScaleMenu();
         SetStatus(T("loaded {0} scale(s): {1}", scan.Sets.Count, root));
+        if (addedRows > 0)
+        {
+            SetStatus(T("loaded {0} scale(s): {1} (+{2} wav without oto row)", scan.Sets.Count, root, addedRows));
+        }
+
+        if (loadErrors.Count > 0)
+        {
+            SetStatus(T("loaded {0} scale(s): {1} ({2} warnings)", scan.Sets.Count, root, loadErrors.Count));
+        }
+
+        return true;
     }
 
     private void ShowSet(VoicebankOtoSet set, OtoEntry? preferred)
@@ -1508,7 +1882,7 @@ public partial class MainWindow : Window
         var path = folders[0].TryGetLocalPath();
         if (!string.IsNullOrEmpty(path))
         {
-            LoadVoicebank(path);
+            await LoadVoicebank(path);
         }
     }
 
@@ -1542,17 +1916,27 @@ public partial class MainWindow : Window
             return;
         }
 
+        LoadOtoInDirectory(dir, path);
+    }
+
+    /// <summary>
+    /// 旧版 <c>procDnd</c> 的 <c>*.ini</c> 分支（proc-setParam.tcl:880-885）：以父目录为
+    /// 声库目录扫描全部音阶，但当前 set 必须是被拖入/选中的那个 oto.ini
+    /// （<c>makeRecListFromDir 0</c> + <c>readParamFile $obj</c>）。
+    /// </summary>
+    private bool LoadOtoInDirectory(string dir, string path)
+    {
         // 先扫描目录以保留多音阶菜单，但当前 set 必须是被选中的那个 oto.ini。
         var scan = VoicebankLayout.LoadAll(dir);
         _loadedSets = scan.Sets;
         var selected = scan.Sets.FirstOrDefault(set =>
-            string.Equals(Path.GetFullPath(set.File.SourcePath ?? string.Empty), Path.GetFullPath(path!),
+            string.Equals(Path.GetFullPath(set.File.SourcePath ?? string.Empty), Path.GetFullPath(path),
                 StringComparison.OrdinalIgnoreCase))
             ?? scan.Sets.FirstOrDefault();
         if (selected is null)
         {
             SetStatus(T("no oto.ini: {0}", dir));
-            return;
+            return false;
         }
 
         ShowSet(selected, null);
@@ -1560,6 +1944,7 @@ public partial class MainWindow : Window
         RememberRecent(dir);
         RebuildScaleMenu();
         SetStatus(T("loaded {0} scale(s): {1}", scan.Sets.Count, dir));
+        return true;
     }
 
     private void OpenSaveFolder()
@@ -2944,6 +3329,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 旧版 _estimateParamAll（proc-setParam.tcl:6026-6030）：paramChanged 为真时先确认
+        // "Current Parameters are Overwritten.  OK?"，默认按钮是 Cancel（第 2 个按钮）。
+        // 取消则直接返回：不进入推定。因为 PushUndo() 在下方，所以也不会产生撤销帧。
+        if (dialog.Action == EstimateParamAction.ApplyAll && _dirty &&
+            !await TkMessageBox.ShowAsync(this, "Current Parameters are Overwritten.  OK?",
+                T("Confirmed"), "YesNo"))
+        {
+            return;
+        }
+
         _estPreEmphasis = dialog.PreEmphasis;
         _estWindowLength = dialog.WindowLength;
         _estWindowType = dialog.WindowType;
@@ -2989,6 +3384,12 @@ public partial class MainWindow : Window
             // 旧版 f0(min)/f0(max)：估计时 pYIN 的提取范围（proc-setParam.tcl:6262-6265）。
             F0MinHz = _settings?.F0.MinHz ?? 60,
             F0MaxHz = _settings?.F0.MaxHz ?? 800,
+            // 旧版 estimate(S/E/C/P/O)=0 时，后续参数以 oto 里已有的值为基准（:6189/6252/6272/6301）。
+            UseExistingS = dialog.EstimateS == 0,
+            UseExistingE = dialog.EstimateE == 0,
+            UseExistingC = dialog.EstimateC == 0,
+            UseExistingP = dialog.EstimateP == 0,
+            UseExistingO = dialog.EstimateO == 0,
         };
 
         PushUndo();
@@ -3009,7 +3410,12 @@ public partial class MainWindow : Window
                 cache[entry.FileName] = wav;
             }
 
-            var estimated = ParamEstimator.Estimate(wav, entry.FileName, options);
+            var times = EntryParamTimes(entry, wav.DurationSeconds);
+            var existing = new EstimatedParams(times.S, times.E, times.C, times.P, times.O);
+            // 旧版 preEstimateParam：estimate(preEstimateParam)=1 时按每个 wav 重估阈值（:5490-5683）。
+            var wavOptions = ParamEstimator.PreEstimate(
+                wav, options, filteredWav: null, enabled: dialog.PreEstimateParam != 0);
+            var estimated = ParamEstimator.Estimate(wav, entry.FileName, wavOptions, existing);
             if (dialog.EstimateS != 0)
             {
                 entry.S = OtoValue.FromValue(OtoMath.Cut3(estimated.S * 1000d));
@@ -3095,6 +3501,7 @@ public partial class MainWindow : Window
 
             var source = set.File.Entries.ToList();
             var directory = set.Directory;
+            AppendMissingWavPlaceholders(source, directory);
             var fileOrder = new List<string>();
             if (!string.IsNullOrEmpty(dialog.AliasRecList) && File.Exists(dialog.AliasRecList))
             {
@@ -3205,6 +3612,46 @@ public partial class MainWindow : Window
             ParamTable.Refresh();
             SetDirty(true);
             SetStatus(T("generated {0} VCV rows", generated.Count));
+        }
+    }
+
+    /// <summary>
+    /// 旧版 doGenParam 遍历 <c>v(recList)</c>（proc-setParam.tcl:3601-3603），而 recList 是
+    /// 目录下全部 wav（makeRecListFromDir，:518-524）；readParamFile 会为“有 wav 但 oto
+    /// 无行”的文件补占位行（:7059-7085，A/S 空、S/C/E/P/O = 0）。这里在交给
+    /// <see cref="GenParamGenerator"/> 前补上同样的占位条目，按文件名排序，且同一 wav
+    /// 已有行时不再追加（生成器仍按 FileId 只取第一行）。
+    /// </summary>
+    private static void AppendMissingWavPlaceholders(List<OtoEntry> source, string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+
+        var known = new HashSet<string>(source.Select(entry => entry.FileId), StringComparer.Ordinal);
+        IEnumerable<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(directory, "*.wav", SearchOption.TopDirectoryOnly).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var names = files
+            .Select(path => Path.GetFileName(path))
+            .Where(name => !string.IsNullOrEmpty(name))
+            .OrderBy(name => name, StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            var placeholder = new OtoEntry(name, string.Empty, OtoValue.Zero, OtoValue.Zero,
+                OtoValue.Zero, OtoValue.Zero, OtoValue.Zero);
+            if (known.Add(placeholder.FileId))
+            {
+                source.Add(placeholder);
+            }
         }
     }
 
@@ -3352,11 +3799,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!await ConfirmDiscardEdits())
-        {
-            return;
-        }
-
+        // 旧版 mergeParamFile 的“参数已修改”确认被注释掉（proc-setParam.tcl:6639-6643）；
+        // 合并在内存中进行且可 Ctrl+Z 撤销，因此这里也不弹 ConfirmDiscardEdits。
         var file = await MergeParamFileDialog.PickFileAsync(this, _currentSet.File.SourcePath);
         if (string.IsNullOrEmpty(file) || !File.Exists(file))
         {
@@ -3366,31 +3810,58 @@ public partial class MainWindow : Window
         try
         {
             var detection = EncodingDetector.DetectFile(file);
-            var other = OtoFile.Load(file, detection.Encoding);
+            // 旧版 mergeParamFile 只读参数，不读注释（proc-setParam.tcl:6684-6735 只取
+            // fname/A/S/C/E/P/O 七列）；注释列必须保持当前库的原值。
+            var other = OtoFile.Load(file, detection.Encoding, loadComments: false);
             PushUndo();
             var added = 0;
             var overwritten = 0;
+            var missingWav = 0;
+            var entries = _currentSet.File.Entries;
             foreach (var entry in other.Entries)
             {
-                // 旧版 mergeParamFile 以 fid + alias 匹配，匹配到则用新文件的
-                // S/C/E/P/O/comment 覆盖现有行；这里按需求用 FileName + Alias（忽略大小写）。
-                var target = _currentSet.File.Entries.FirstOrDefault(e =>
-                    string.Equals(e.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(e.Alias, entry.Alias, StringComparison.OrdinalIgnoreCase));
-                if (target is null)
+                // 旧版以 fid + alias 精确匹配（proc-setParam.tcl:6689-6695）。
+                var target = entries.FirstOrDefault(e =>
+                    string.Equals(e.FileId, entry.FileId, StringComparison.Ordinal) &&
+                    string.Equals(e.Alias, entry.Alias, StringComparison.Ordinal));
+                if (target is not null)
                 {
-                    _currentSet.File.Entries.Add(Clone(entry));
-                    added++;
+                    // 旧版把空栏参数当 0（:6697-6702），只覆盖 S/C/E/P/O（:6705-6709），
+                    // 不动别名、文件名与注释。
+                    target.S = entry.S.IsEmpty ? OtoValue.Zero : entry.S;
+                    target.O = entry.O.IsEmpty ? OtoValue.Zero : entry.O;
+                    target.P = entry.P.IsEmpty ? OtoValue.Zero : entry.P;
+                    target.C = entry.C.IsEmpty ? OtoValue.Zero : entry.C;
+                    target.E = entry.E.IsEmpty ? OtoValue.Zero : entry.E;
+                    overwritten++;
                     continue;
                 }
 
-                target.S = entry.S;
-                target.O = entry.O;
-                target.P = entry.P;
-                target.C = entry.C;
-                target.E = entry.E;
-                target.Comment = entry.Comment;
-                overwritten++;
+                // 旧版丢弃 wav 不存在的条目（proc-setParam.tcl:6755-6759）。
+                if (!File.Exists(Path.Combine(_currentSet.Directory, entry.FileName)))
+                {
+                    missingWav++;
+                    continue;
+                }
+
+                // 旧版按 fid 分组插入到该 fid 行块之后（:6762-6766）：
+                // 找到第一处“前一行还是本 fid、这一行已不是”的位置插在其前；
+                // 该 fid 不存在（或整段都在表尾）时 ins 停在 paramUsize，即追加到表尾。
+                var insertAt = entries.Count;
+                for (var i = 1; i < entries.Count; i++)
+                {
+                    if (string.Equals(entries[i - 1].FileId, entry.FileId, StringComparison.Ordinal) &&
+                        !string.Equals(entries[i].FileId, entry.FileId, StringComparison.Ordinal))
+                    {
+                        insertAt = i;
+                        break;
+                    }
+                }
+
+                var copy = Clone(entry);
+                copy.Comment = string.Empty;
+                entries.Insert(insertAt, copy);
+                added++;
             }
 
             _suppressSelection = true;
@@ -4072,10 +4543,15 @@ public partial class MainWindow : Window
     private void SetDirty(bool dirty)
     {
         _dirty = dirty;
+        // 标题用本构建的版本号（旧版是 4.0-b170506）；Help -> Version 里仍保留后端版本对照。
+        var version = BuildVersionText();
         Title = _currentSet?.File.SourcePath is { } path
-            ? $"setParam 4.0-b170506 - {path}{(dirty ? " *" : string.Empty)}"
-            : $"setParam 4.0-b170506{(dirty ? " *" : string.Empty)}";
+            ? $"setParam {version} - {path}{(dirty ? " *" : string.Empty)}"
+            : $"setParam {version}{(dirty ? " *" : string.Empty)}";
     }
+
+    private static string BuildVersionText()
+        => typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "?";
 
     private enum UnsavedAction
     {
@@ -4097,6 +4573,8 @@ public partial class MainWindow : Window
         if (_forceClose || !_dirty ||
             e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown)
         {
+            // 旧版 Exit（proc-setParam.tcl:8721）退出时 stopAutoBackup 删除备份文件。
+            StopAutoBackup();
             base.OnClosing(e);
             return;
         }
@@ -4504,9 +4982,11 @@ public partial class MainWindow : Window
         var tempo = ParseDouble(_uttTempo, 100);
         var preCount = ParseInt(_uttPreCount);
         // 旧版 click 音取 guideBGM/click.wav；读不到时由 UttTimingMixer 退回合成短音。
+        // 旧版 doUttTimingSettings 先 crop 0 (beatLength-1) 再拼接（proc-setParam.tcl:2896-2906）。
+        var beatSeconds = tempo > 0 ? 60d / tempo : 0d;
         var clickSamples = string.IsNullOrWhiteSpace(_uttClickWav) || !File.Exists(_uttClickWav)
             ? null
-            : UttTimingMixer.LoadClickSamples(_uttClickWav, wav.SampleRate);
+            : UttTimingMixer.LoadClickSamples(_uttClickWav, wav.SampleRate, beatSeconds);
         var version = ++_uttPlaybackVersion;
         _uttSequenceActive = true;
         SetStatus(T("pre-utterance check playback..."));
@@ -4551,7 +5031,7 @@ public partial class MainWindow : Window
                 }
 
                 var rowTimes = EntryParamTimes(entry, source.DurationSeconds);
-                var mixed = UttTimingMixer.Build(source, rowTimes.S, rowTimes.E, rowTimes.P, preCount, tempo, _uttMix, 0, clickSamples);
+                var mixed = UttTimingMixer.Build(source, rowTimes.S, rowTimes.E, rowTimes.P, preCount, tempo, _uttMix, 0, clickSamples, beatSeconds);
                 if (version != _uttPlaybackVersion)
                 {
                     return;
@@ -4745,7 +5225,7 @@ public partial class MainWindow : Window
         {
             // P0：旧版 Ctrl+Alt+D 是 Tcl console 显隐（setParam.tcl:581-589），C# 没有 console
             // 应当什么都不做；绝不能落到下面的 DeleteCurrentRow / 粘贴 / 插入分支。
-            // Ctrl+Alt 下只放行 Ctrl+Alt+P（播放 S–E）与 Ctrl+Alt+@（autoAdjustRen2sel，尚未接线）。
+            // Ctrl+Alt 下只放行 Ctrl+Alt+P（播放 S–E）与 Ctrl+Alt+@（autoAdjustRen2sel）。
             if (alt)
             {
                 switch (e.Key)
@@ -4756,7 +5236,9 @@ public partial class MainWindow : Window
                         return;
                     case Key.D2:
                     case Key.OemTilde:
-                        // Ctrl+Alt+@（P1 #29 autoAdjustRen2sel）不吞，留给后续接线的处理方。
+                        // 旧版 Ctrl+Alt+@ = autoAdjustRen2sel（setParam.tcl:886）。
+                        e.Handled = true;
+                        AutoAdjustRen2Selection();
                         return;
                     default:
                         e.Handled = true;
@@ -4792,6 +5274,33 @@ public partial class MainWindow : Window
                     return;
                 case Key.F7:
                     MoveRow(-1);
+                    e.Handled = true;
+                    return;
+                // 旧版 setParam.tcl:824/835/836/847/848/856：
+                // Ctrl+J = bindDown、Ctrl+K/Ctrl+U = bindUp、
+                // Ctrl+H/Ctrl+B = bindLeft、Ctrl+L = bindRight。
+                // C# 参数表以单元格为单位，统一落到 SelectedRow/SelectedColumn。
+                case Key.J:
+                    MoveRow(1);
+                    e.Handled = true;
+                    return;
+                case Key.K:
+                case Key.U:
+                    MoveRow(-1);
+                    e.Handled = true;
+                    return;
+                case Key.H:
+                case Key.B:
+                    MoveColumn(-1);
+                    e.Handled = true;
+                    return;
+                case Key.L:
+                    MoveColumn(1);
+                    e.Handled = true;
+                    return;
+                case Key.X:
+                    // 旧版 Ctrl+x = copyCell + doChangeCell 0 ""（setParam.tcl:860）。
+                    _ = CutCellText();
                     e.Handled = true;
                     return;
                 case Key.C:
@@ -4889,6 +5398,14 @@ public partial class MainWindow : Window
         {
             Canvas.SetP = !Canvas.SetP;
             SyncSetSPChecks();
+            e.Handled = true;
+            return;
+        }
+
+        // 旧版 Alt+Left/Alt+Right = bindCellLeft/bindCellRight（setParam.tcl:804/815）。
+        if (alt && !ctrl && (e.Key == Key.Left || e.Key == Key.Right))
+        {
+            MoveColumn(e.Key == Key.Right ? 1 : -1);
             e.Handled = true;
             return;
         }
@@ -5004,6 +5521,130 @@ public partial class MainWindow : Window
         }
 
         base.OnKeyUp(e);
+    }
+
+    /// <summary>
+    /// 旧版 <c>autoAdjustRen2sel</c>（proc-setParam.tcl:3711-3743，Ctrl+Alt+@）：
+    /// 取当前选区的行，按 FileName 连续分组，逐组调用 MFCC 二次修正。
+    /// </summary>
+    private async void AutoAdjustRen2Selection()
+    {
+        if (_currentSet is null || _currentSet.File.Entries.Count == 0)
+        {
+            return;
+        }
+
+        // 旧版 getCurSelection() 的行按出现顺序去重（:3714-3720）。
+        var rows = new List<int>();
+        foreach (var (row, _) in ParamTable.GetSelectedCells())
+        {
+            if (rows.Count == 0 || rows[^1] != row)
+            {
+                rows.Add(row);
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            SetStatus(T("MFCC auto correction: no rows selected"));
+            return;
+        }
+
+        // 旧版按 paramU(r,0)（文件名）连续分组（:3727-3738）。
+        var groups = new List<List<OtoEntry>>();
+        foreach (var row in rows)
+        {
+            if (row < 0 || row >= _currentSet.File.Entries.Count)
+            {
+                continue;
+            }
+
+            var entry = _currentSet.File.Entries[row];
+            if (groups.Count > 0 &&
+                string.Equals(groups[^1][^1].FileName, entry.FileName, StringComparison.Ordinal))
+            {
+                groups[^1].Add(entry);
+            }
+            else
+            {
+                groups.Add([entry]);
+            }
+        }
+
+        if (groups.Count == 0)
+        {
+            return;
+        }
+
+        var tool = Path.Combine(AppContext.BaseDirectory, "tools", "modifyPre.exe");
+        if (!File.Exists(tool))
+        {
+            // 旧版 tools/modifyPre.exe 随包分发；缺失时明确提示，不能静默。
+            SetStatus(T("MFCC tool not found: {0}", tool));
+            await TkMessageBox.ShowAsync(this, T("MFCC tool not found: {0}", tool), T("Warning"));
+            return;
+        }
+
+        // 设置取 GenParamWindow 持久化的 genParam(autoAdjustRen2Opt/Pattern)（genparam.json）；
+        // 读不到时退回当前内存值/内置默认值。
+        var state = GenParamStore.LoadOrNull();
+        var options = state?.AutoAdjustRen2Opt;
+        if (string.IsNullOrWhiteSpace(options))
+        {
+            options = _genRen2Opt;
+        }
+
+        if (string.IsNullOrWhiteSpace(options))
+        {
+            options = GenParamAutoAdjust2.DefaultOptions;
+        }
+
+        var pattern = state?.AutoAdjustRen2Pattern;
+        if (string.IsNullOrWhiteSpace(pattern))
+        {
+            pattern = _genRen2Pattern;
+        }
+
+        var underScoreMode = state?.UnderScoreMode ?? _genUnderScoreMode;
+        var directory = _currentSet.Directory;
+
+        PushUndo();
+        var applied = await Task.Run(() =>
+        {
+            var total = 0;
+            foreach (var group in groups)
+            {
+                total += GenParamAutoAdjust2.Apply(group, directory, tool, options, pattern, underScoreMode);
+            }
+
+            return total;
+        });
+
+        ParamTable.Refresh();
+        if (_currentEntry is not null)
+        {
+            Canvas.SetEntry(_currentEntry);
+            Canvas.RefreshEntry();
+        }
+
+        SetDirty(true);
+        SetStatus(T("MFCC auto correction: {0} rows", applied));
+    }
+
+    /// <summary>
+    /// 旧版 bindCellLeft/bindCellRight（setParam.tcl:798-815）、bindLeft/bindRight
+    /// （setParam.tcl:841-856 的 leftInCell/rightInCell 在单元格边界时换列）：
+    /// C# 参数表按单元格选择，统一实现为移动当前列。
+    /// </summary>
+    private void MoveColumn(int delta)
+    {
+        if (_currentSet is null || _currentSet.File.Entries.Count == 0)
+        {
+            return;
+        }
+
+        ParamTable.SelectedColumn = ParamTable.SelectedColumn + delta;
+        ParamTable.EnsureRowVisible(ParamTable.SelectedRow);
     }
 
     private void MoveRow(int delta)
