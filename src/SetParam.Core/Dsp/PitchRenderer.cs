@@ -15,11 +15,23 @@ public static class PitchRenderer
         public double TimeAt(int index) => index * FrameSeconds;
     }
 
-    private static readonly ConditionalWeakTable<WavData, double[]> PreciseCache = new();
+    private static readonly ConditionalWeakTable<WavData, Dictionary<(double Min, double Max), double[]>>
+        PreciseCache = new();
 
-    public static double[] Detect(WavData wav, double startSeconds, double lengthSeconds, int width)
+    // 旧版默认分析范围：f0(min)=60 / f0(max)=800（globalVar.tcl:146-147）。
+    // 但当前写死值（pYIN 32.70–2093、自相关 80–2000）是既有行为，默认参数必须保持不变，
+    // 由调用方显式传入设置值时才切换（见 EstimateF0Series / Render* 的 analysisMinHz/MaxHz）。
+    private const double DefaultPyinMinHz = 32.70;
+    private const double DefaultPyinMaxHz = 2093.0;
+    private const double DefaultAutocorrelationMinHz = 80;
+    private const double DefaultAutocorrelationMaxHz = 2000;
+    private const double AnalysisFloorHz = 20;
+
+    public static double[] Detect(
+        WavData wav, double startSeconds, double lengthSeconds, int width,
+        double? analysisMinHz = null, double? analysisMaxHz = null)
     {
-        var track = GetPreciseTrack(wav);
+        var track = GetPreciseTrack(wav, analysisMinHz, analysisMaxHz);
         var result = new double[width];
         if (width <= 0)
         {
@@ -47,15 +59,18 @@ public static class PitchRenderer
     public static byte[] RenderFast(
         WavData wav, double startSeconds, double lengthSeconds, int width, int height,
         double? minHz = null, double? maxHz = null, bool showToneLines = false,
-        bool showTargetLine = false, double targetHz = 0)
+        bool showTargetLine = false, double targetHz = 0,
+        double? analysisMinHz = null, double? analysisMaxHz = null)
     {
         var mono = BuildMono(wav);
+        var (fmin, fmax) = ResolveAnalysisRange(
+            analysisMinHz, analysisMaxHz, wav.SampleRate, DefaultAutocorrelationMinHz, DefaultAutocorrelationMaxHz);
         const int window = 1024;
         const int hop = 1024;
         var values = new List<double>();
         for (var start = 0; start + window <= mono.Length; start += hop)
         {
-            values.Add(EstimateF0(mono, start, window, wav.SampleRate));
+            values.Add(EstimateF0(mono, start, window, wav.SampleRate, fmin, fmax));
         }
 
         return RenderTrack(new Track(values.ToArray(), (double)hop / wav.SampleRate),
@@ -65,10 +80,11 @@ public static class PitchRenderer
     public static byte[] Render(
         WavData wav, double startSeconds, double lengthSeconds, int width, int height,
         out double[] pitches, double? minHz = null, double? maxHz = null, bool showToneLines = false,
-        bool showTargetLine = false, double targetHz = 0)
+        bool showTargetLine = false, double targetHz = 0,
+        double? analysisMinHz = null, double? analysisMaxHz = null)
     {
-        var track = GetPreciseTrack(wav);
-        pitches = Detect(wav, startSeconds, lengthSeconds, width);
+        var track = GetPreciseTrack(wav, analysisMinHz, analysisMaxHz);
+        pitches = Detect(wav, startSeconds, lengthSeconds, width, analysisMinHz, analysisMaxHz);
         return RenderTrack(track, startSeconds, lengthSeconds, width, height, minHz, maxHz,
             showToneLines, showTargetLine, targetHz);
     }
@@ -83,19 +99,27 @@ public static class PitchRenderer
         var mono = BuildMono(wav);
         var window = Math.Clamp((int)Math.Round(windowSeconds * wav.SampleRate), 4, Math.Max(wav.FrameCount, 4));
         var start = Math.Clamp(startSample, 0, Math.Max(mono.Length - window, 0));
-        return EstimateF0(mono, start, window, wav.SampleRate);
+        return EstimateF0(
+            mono, start, window, wav.SampleRate, DefaultAutocorrelationMinHz, DefaultAutocorrelationMaxHz);
     }
 
     /// <summary>
     /// 按固定帧长输出整段 F0 序列（无声帧为 0），供 CV 参数推定使用。
     /// <paramref name="method"/> 对应设置里的 F0 算法："ESPS"/"pYIN"（默认）走既有的相关法，
     /// "AMDF" 走平均幅度差函数；两者都用归一化自相关/AMDF 的谷值估计基频。
+    /// <para>
+    /// <paramref name="minHz"/>/<paramref name="maxHz"/> 是旧版 <c>f0(min)/f0(max)</c> 的提取范围
+    /// （proc-setParam.tcl:7952-7954 <c>-maxpitch $f0(max) -minpitch $f0(min)</c>）。
+    /// 传 null 时保持既有默认（80–2000）；非 null 时按 20..(sr/2) 做 sanity clamp。
+    /// </para>
     /// </summary>
     public static double[] EstimateF0Series(
         WavData wav,
         double frameSeconds = 0.002,
         double windowSeconds = 0.02,
-        string method = "pYIN")
+        string method = "pYIN",
+        double? minHz = null,
+        double? maxHz = null)
     {
         ArgumentNullException.ThrowIfNull(wav);
         var mono = BuildMono(wav);
@@ -103,23 +127,29 @@ public static class PitchRenderer
         var window = Math.Clamp((int)Math.Round(windowSeconds * wav.SampleRate), 4, Math.Max(mono.Length, 4));
         var count = Math.Max((mono.Length + hop - 1) / hop, 1);
         var useAmdf = string.Equals(method, "AMDF", StringComparison.OrdinalIgnoreCase);
+        var (fmin, fmax) = ResolveAnalysisRange(
+            minHz, maxHz, wav.SampleRate, DefaultAutocorrelationMinHz, DefaultAutocorrelationMaxHz);
         var values = new double[count];
         for (var frame = 0; frame < count; frame++)
         {
             var start = Math.Clamp(frame * hop, 0, Math.Max(mono.Length - window, 0));
             values[frame] = useAmdf
-                ? EstimateF0Amdf(mono, start, window, wav.SampleRate)
-                : EstimateF0(mono, start, window, wav.SampleRate);
+                ? EstimateF0Amdf(mono, start, window, wav.SampleRate, fmin, fmax)
+                : EstimateF0(mono, start, window, wav.SampleRate, fmin, fmax);
         }
 
         return values;
     }
 
-    private static Track GetPreciseTrack(WavData wav)
+    private static Track GetPreciseTrack(WavData wav, double? minHz = null, double? maxHz = null)
     {
-        if (PreciseCache.TryGetValue(wav, out var cached))
+        var (fmin, fmax) = ResolveAnalysisRange(
+            minHz, maxHz, wav.SampleRate, DefaultPyinMinHz, DefaultPyinMaxHz);
+        var cache = PreciseCache.GetOrCreateValue(wav);
+        var frameSeconds = (double)Math.Max(1, (int)Math.Ceiling(wav.SampleRate * 0.005)) / wav.SampleRate;
+        if (cache.TryGetValue((fmin, fmax), out var cached))
         {
-            return new Track(cached, (double)Math.Max(1, (int)Math.Ceiling(wav.SampleRate * 0.005)) / wav.SampleRate);
+            return new Track(cached, frameSeconds);
         }
 
         var mono = BuildMono(wav);
@@ -132,15 +162,41 @@ public static class PitchRenderer
         var nhop = Math.Max(1, (int)Math.Ceiling(wav.SampleRate * 0.005));
         var nf = Math.Max(512, (int)Math.Ceiling(wav.SampleRate * 0.025));
         var config = PyinConfig.Init(nhop);
-        config.fmin = 32.70;
-        config.fmax = 2093.0;
+        config.fmin = fmin;
+        config.fmax = fmax;
         config.nf = nf;
         config.w = nf / 3;
         config.trange = PyinConfig.Trange(config.nq, config.fmin, config.fmax);
 
         var values = x.Length >= nf ? Pyin.Analyze(config, x, x.Length, wav.SampleRate) : [];
-        PreciseCache.AddOrUpdate(wav, values);
-        return new Track(values, (double)nhop / wav.SampleRate);
+        cache[(fmin, fmax)] = values;
+        return new Track(values, frameSeconds);
+    }
+
+    /// <summary>
+    /// 把调用方给的分析范围 clamp 到可实现的区间（20 Hz..Nyquist），
+    /// 默认值由各算法各自传入，保证不传时行为与既有实现完全一致。
+    /// </summary>
+    private static (double Min, double Max) ResolveAnalysisRange(
+        double? minHz, double? maxHz, int sampleRate, double defaultMin, double defaultMax)
+    {
+        var nyquist = Math.Max(sampleRate / 2.0, AnalysisFloorHz);
+        var min = Math.Clamp(minHz ?? defaultMin, AnalysisFloorHz, nyquist);
+        var max = Math.Clamp(maxHz ?? defaultMax, AnalysisFloorHz, nyquist);
+        if (max <= min)
+        {
+            var expanded = Math.Min(nyquist, min * 2);
+            if (expanded > min)
+            {
+                max = expanded;
+            }
+            else
+            {
+                min = Math.Max(AnalysisFloorHz, max / 2);
+            }
+        }
+
+        return (min, Math.Max(max, min));
     }
 
     private static byte[] RenderTrack(
@@ -339,10 +395,9 @@ public static class PitchRenderer
         _ => 0,
     };
 
-    private static double EstimateF0(double[] samples, int start, int window, int sampleRate)
+    private static double EstimateF0(
+        double[] samples, int start, int window, int sampleRate, double fmin, double fmax)
     {
-        const double fmin = 80;
-        const double fmax = 2000;
         var minLag = Math.Max(2, (int)(sampleRate / fmax));
         var maxLag = (int)(sampleRate / fmin);
         if (maxLag >= window)
@@ -399,10 +454,9 @@ public static class PitchRenderer
     /// AMDF（平均幅度差函数）基频估计：找使 Σ|x[i]-x[i+lag]|/count 最小的 lag。
     /// 只用于设置里选择 "AMDF" 时的预览/推定，实现简单但足以在纯音上给出正确 Hz。
     /// </summary>
-    private static double EstimateF0Amdf(double[] samples, int start, int window, int sampleRate)
+    private static double EstimateF0Amdf(
+        double[] samples, int start, int window, int sampleRate, double fmin, double fmax)
     {
-        const double fmin = 80;
-        const double fmax = 2000;
         var minLag = Math.Max(2, (int)(sampleRate / fmax));
         var maxLag = Math.Min(window / 2, (int)(sampleRate / fmin));
         if (maxLag <= minLag)
@@ -459,7 +513,7 @@ public static class PitchRenderer
         }
 
         var hz = (double)sampleRate / bestLag;
-        return hz is >= fmin and <= fmax ? hz : 0;
+        return hz >= fmin && hz <= fmax ? hz : 0;
     }
 
     private static double[] BuildMono(WavData wav)

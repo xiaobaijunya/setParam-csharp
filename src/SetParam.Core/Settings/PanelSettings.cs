@@ -28,10 +28,16 @@ public sealed class F0Settings
     public double MinHz { get; set; } = 60;
     public double MaxHz { get; set; } = 800;
 
-    /// <summary>旧版 f0(showMinFreq)/f0(showMaxFreq)：F0 面板显示范围（Hz），0 = 沿用 MinHz/MaxHz。</summary>
-    public double ShowMinHz { get; set; }
+    /// <summary>
+    /// 旧版 f0(showMin)/f0(showMax)：F0 面板显示范围（Hz），默认 60/400
+    /// （globalVar.tcl:148-149 `set f0(showMax) 400` / `set f0(showMin) 60`），
+    /// 与提取范围 MinHz/MaxHz（默认 60/800，globalVar.tcl:146-147）相互独立。
+    /// 仍为 double 而非 double?：旧 settings.json 里的 0 表示“未设置”，
+    /// SettingsWindow 的 `> 0` 分支保留该哨兵语义；新实例不再产生 0。
+    /// </summary>
+    public double ShowMinHz { get; set; } = 60;
 
-    public double ShowMaxHz { get; set; }
+    public double ShowMaxHz { get; set; } = 400;
 
     public bool FixRange { get; set; } = true;
     public bool ShowToneLines { get; set; }

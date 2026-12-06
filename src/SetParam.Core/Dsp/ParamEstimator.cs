@@ -54,6 +54,12 @@ public sealed class ParamEstimateOptions
     /// 为 null 时退回旧的“别名首字符猜测”行为。
     /// </summary>
     public IReadOnlyList<string>? OverlapPatterns { get; init; }
+
+    /// <summary>旧版 <c>f0(min)</c>：F0 提取范围下限（globalVar.tcl:147）。</summary>
+    public double F0MinHz { get; init; } = 60;
+
+    /// <summary>旧版 <c>f0(max)</c>：F0 提取范围上限（globalVar.tcl:146）。</summary>
+    public double F0MaxHz { get; init; } = 800;
 }
 
 /// <summary>一次 CV 自动推定的结果（秒）。</summary>
@@ -184,7 +190,8 @@ public static class ParamEstimator
 
         if (power.Length > 0)
         {
-            var f0 = PitchRenderer.EstimateF0Series(wav, frame, options.WindowSeconds);
+            var f0 = PitchRenderer.EstimateF0Series(
+            wav, frame, options.WindowSeconds, minHz: options.F0MinHz, maxHz: options.F0MaxHz);
             var startFrame = (int)Math.Round(s / frame);
             var vot = Math.Clamp(startFrame, 0, Math.Max(f0.Length - 1, 0));
             while (vot < f0.Length && f0[vot] <= 0)

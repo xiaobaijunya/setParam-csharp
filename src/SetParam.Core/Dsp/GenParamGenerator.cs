@@ -27,6 +27,12 @@ public sealed class GenParamOptions
     /// <summary>旧版 <c>genParam(vLow)</c>：功率凹陷阈值（相对平均功率的 dB 差），默认 5。</summary>
     public double AutoAdjustRenVLowDb { get; init; } = 5;
 
+    /// <summary>旧版 <c>f0(min)</c>：autoAdjustRen 的 F0 提取范围下限。</summary>
+    public double F0MinHz { get; init; } = 60;
+
+    /// <summary>旧版 <c>f0(max)</c>：autoAdjustRen 的 F0 提取范围上限。</summary>
+    public double F0MaxHz { get; init; } = 800;
+
     /// <summary>旧版 <c>setSto0</c>：S 为负时夹到 0，同时调整相对参数保持绝对位置（默认开启）。</summary>
     public bool ClampStartToZero { get; init; } = true;
 
@@ -131,7 +137,8 @@ public static class GenParamGenerator
                     if (wav is not null)
                     {
                         var delta = AutoAdjustRen(wav, (s + options.PreUtterance) / 1000d,
-                            options.SearchRangeSeconds, options.AutoAdjustRenVLowDb);
+                            options.SearchRangeSeconds, options.AutoAdjustRenVLowDb,
+                            options.F0MinHz, options.F0MaxHz);
                         s = OtoMath.Cut3(s + (delta * 1000));
                     }
                 }
@@ -187,7 +194,9 @@ public static class GenParamGenerator
     /// 再按功率曲线找“从阈值下方向上穿过、且穿之前凹陷最深”的位置作为最终 P。
     /// 返回 Pnew-Porg（秒）。
     /// </summary>
-    public static double AutoAdjustRen(WavData wav, double pSeconds, double rangeSeconds, double vLowDb = 5)
+    public static double AutoAdjustRen(
+        WavData wav, double pSeconds, double rangeSeconds, double vLowDb = 5,
+        double minHz = 60, double maxHz = 800)
     {
         ArgumentNullException.ThrowIfNull(wav);
         var range = Math.Max(rangeSeconds, 0);
@@ -199,7 +208,7 @@ public static class GenParamGenerator
         }
 
         const double f0Frame = 0.01;
-        var f0 = PitchRenderer.EstimateF0Series(wav, f0Frame, 0.02);
+        var f0 = PitchRenderer.EstimateF0Series(wav, f0Frame, 0.02, minHz: minHz, maxHz: maxHz);
         if (f0.Length == 0)
         {
             return 0;
