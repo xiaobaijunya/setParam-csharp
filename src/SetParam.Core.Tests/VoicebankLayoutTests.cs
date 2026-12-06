@@ -61,6 +61,40 @@ public class VoicebankLayoutTests
         Assert.Equal(string.Empty, VoicebankLayout.NormalizeSetName(null));
     }
 
+    [Fact]
+    public void LoadAll_LoadsCommentFile_AndSaveKeepsItUnchanged()
+    {
+        // 旧版 readParamFile 末尾调用 readCommentFile（proc-setParam.tcl:7105）；
+        // C# 的 VoicebankLayout.LoadAll 曾传 loadComments:false，导致打开声库后注释恒为空，
+        // 保存时 saveCommentFile 又因“文件已存在”用空行覆盖（P0 数据丢失，DEV-18/19）。
+        var root = Path.Combine(Path.GetTempPath(), "setparam-layout-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var otoPath = Path.Combine(root, "oto.ini");
+            File.WriteAllText(
+                otoPath,
+                "a.wav=あ,0,100,0,200,50\nb.wav=い,0,120,0,220,60\n");
+            var commentPath = Path.Combine(root, "oto-comment.txt");
+            File.WriteAllText(commentPath, "一行目\n二行目\n");
+
+            var result = VoicebankLayout.LoadAll(root);
+
+            var set = Assert.Single(result.Sets);
+            Assert.Equal(2, set.File.Entries.Count);
+            Assert.Equal("一行目", set.File.Entries[0].Comment);
+            Assert.Equal("二行目", set.File.Entries[1].Comment);
+
+            var before = File.ReadAllBytes(commentPath);
+            set.File.Save(otoPath);
+            Assert.Equal(before, File.ReadAllBytes(commentPath));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string CreateVoicebank()
     {
         var root = Path.Combine(Path.GetTempPath(), "setparam-layout-tests", Guid.NewGuid().ToString("N"));

@@ -44,7 +44,15 @@ public static class VoicebankLayout
         return Path.GetFullPath(startDirectory);
     }
 
-    /// <summary>加载根目录下所有 oto.ini，按相对路径命名（根目录为空串）。</summary>
+    /// <summary>
+    /// 加载根目录下所有 oto.ini，按相对路径命名（根目录为空串）。
+    /// <para>
+    /// 与旧版 <c>readParamFile</c> 一致，必须同时读取同名 <c>*-comment.txt</c>
+    /// （proc-setParam.tcl:7105 <c>readCommentFile</c>）；否则保存时
+    /// <c>OtoFile.Save(writeComments: true)</c> 会用空注释覆盖已有注释文件（P0）。
+    /// 注释文件按 oto 逐个读取，多 set 扫描时只是多一次小文件读取。
+    /// </para>
+    /// </summary>
     public static VoicebankScanResult LoadAll(string root)
     {
         ArgumentException.ThrowIfNullOrEmpty(root);
@@ -73,7 +81,7 @@ public static class VoicebankLayout
             try
             {
                 var encoding = EncodingDetector.DetectFile(path);
-                var oto = OtoFile.Load(path, encoding.Encoding, loadComments: false);
+                var oto = OtoFile.Load(path, encoding.Encoding, loadComments: true);
                 var dir = Path.GetDirectoryName(path)!;
                 var name = Path.GetRelativePath(root, dir).Replace('\\', '/');
                 if (name == ".")
