@@ -7,7 +7,8 @@ namespace SetParam.App.Views;
 
 /// <summary>
 /// 旧版 changeCell 的 .chaWindow（proc-setParam.tcl:1714-1786）。
-/// 窗口本身非模态、无 OK/Apply/Cancel 三段式：Go 执行、Cancel 取消；本重写统一按 ShowDialog&lt;bool&gt; 呈现。
+/// 窗口非模态、无 grab：用户可以一边开着它、一边在表格里重新选区域，再点 Run 应用到当前选区。
+/// 因此主窗口必须用 <see cref="Window.Show"/> 而不是 ShowDialog，并订阅 <see cref="Applied"/>。
 /// </summary>
 public partial class ChangeCellWindow : Window
 {
@@ -24,6 +25,12 @@ public partial class ChangeCellWindow : Window
     private string _snapshotRVal = DefaultNumberText;
 
     private bool _resultAssigned;
+
+    /// <summary>
+    /// 点「Run」时触发（在窗口关闭前）。旧版 changeCell 是非模态 toplevel，Run 时读取
+    /// 当前表格选区（getCurSelection）后执行；主窗口必须在这里按“点击 Run 那一刻”的选区应用。
+    /// </summary>
+    public event Action? Applied;
 
     public ChangeCellWindow()
         : this(DefaultMode, DefaultNumberText, DefaultRestrictMode, DefaultNumberText)
@@ -102,6 +109,7 @@ public partial class ChangeCellWindow : Window
     private void OnGo(object? sender, RoutedEventArgs e)
     {
         _resultAssigned = true;
+        Applied?.Invoke();
         Close(true);
     }
 

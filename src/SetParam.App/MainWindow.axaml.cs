@@ -106,6 +106,13 @@ public partial class MainWindow : Window
     /// 且只在首次按下时 PushUndo 一次（旧版 KeyPressF/KeyReleaseF 的撤销合并）。
     /// </summary>
     private ParamKind? _pressedParamKind;
+
+    /// <summary>旧版 chCell(*) 的会话记忆：窗口关闭后重开沿用上次输入（globalVar.tcl:266-274）。</summary>
+    private int _changeCellMode = 1;
+    private string _changeCellValue = "0";
+    private int _changeCellRestrict = 1;
+    private string _changeCellRVal = "0";
+    private ChangeCellWindow? _changeCellWindow;
     private MenuItem? _axisSecondItem;
     private MenuItem? _axisBarItem;
 
@@ -2319,33 +2326,69 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OpenChangeCell()
+    /// <summary>
+    /// 旧版 changeCell（proc-setParam.tcl:1714-1786）：非模态窗口，无 grab。
+    /// 打开后仍可在表格里自由框选；点 Run 时按“那一刻”的选区应用（doChangeCell:1809 getCurSelection）。
+    /// </summary>
+    private void OpenChangeCell()
     {
         if (_currentSet is null)
         {
             return;
         }
 
-        var current = _currentEntry;
-        var cell = current is null ? string.Empty : TkTable.CellText(current, ParamTable.SelectedColumn);
-        var dialog = new ChangeCellWindow(1, cell, 1, "0");
-        if (!await dialog.ShowDialog<bool>(this))
+        if (_changeCellWindow is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+
+        var dialog = new ChangeCellWindow(
+            _changeCellMode, _changeCellValue, _changeCellRestrict, _changeCellRVal);
+        _changeCellWindow = dialog;
+        dialog.Applied += () => ApplyChangeCell(dialog);
+        dialog.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_changeCellWindow, dialog))
+            {
+                _changeCellWindow = null;
+            }
+
+            Focus();
+        };
+        dialog.Show(this);
+    }
+
+    private void ApplyChangeCell(ChangeCellWindow dialog)
+    {
+        if (_currentSet is null)
         {
             return;
         }
 
-        if (!double.TryParse(dialog.CcVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        // chCell(*) 在旧版是全局量，关窗不重置；重开沿用上次输入。
+        _changeCellMode = dialog.CcMode;
+        _changeCellValue = dialog.CcVal;
+        _changeCellRestrict = dialog.RestrictMode;
+        _changeCellRVal = dialog.RVal;
+
+        if (dialog.CcVal == "-")
+        {
+            _changeCellValue = "0";
+        }
+
+        if (!double.TryParse(_changeCellValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
         {
             value = 0;
         }
 
+        // 关键：在点 Run 的这一刻取选区（窗口是非模态的，期间用户可以重新框选）。
         var cells = ParamTable.GetSelectedCells();
         if (cells.Count == 0 && _currentEntry is not null)
         {
             cells = [(ParamTable.SelectedRow, ParamTable.SelectedColumn)];
         }
 
-        var restrict = dialog.RestrictMode;
         double? limit = double.TryParse(dialog.RVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var r)
             ? r
             : null;
@@ -2366,14 +2409,14 @@ public partial class MainWindow : Window
                 currentValue = 0;
             }
 
-            if (limit is { } bound && restrict is >= 2 and <= 4)
+            if (limit is { } bound && _changeCellRestrict is >= 2 and <= 4)
             {
-                if (restrict == 2 && currentValue != bound) continue;
-                if (restrict == 3 && currentValue < bound) continue;
-                if (restrict == 4 && currentValue > bound) continue;
+                if (_changeCellRestrict == 2 && currentValue != bound) continue;
+                if (_changeCellRestrict == 3 && currentValue < bound) continue;
+                if (_changeCellRestrict == 4 && currentValue > bound) continue;
             }
 
-            var result = dialog.CcMode switch
+            var result = _changeCellMode switch
             {
                 1 => OtoMath.Cut3(currentValue + value),
                 -1 => OtoMath.Cut3(currentValue - value),
@@ -2382,7 +2425,7 @@ public partial class MainWindow : Window
                 _ => currentValue,
             };
 
-            var text = dialog.CcMode == 2
+            var text = _changeCellMode == 2
                 ? ((long)result).ToString(CultureInfo.InvariantCulture)
                 : result.ToString("0.###", CultureInfo.InvariantCulture);
             if (ParamTable.ApplyCellText(row, column, text))
@@ -5727,8 +5770,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 拖拽多选 / 已有矩形选区时不要改列：改列会重置锚点，把选区塌成单格。
-        if (ParamTable.IsDragSelecting || ParamTable.GetSelectedCells().Count > 1)
+        // 拖拽多选 / 已有矩形选区 / 标题点选（整行/整列）时不要改列：改列会重置锚点，把选区塌成单格。
+        if (ParamTable.IsDragSelecting || ParamTable.IsTitleSelection ||
+            ParamTable.GetSelectedCells().Count > 1)
         {
             return;
         }

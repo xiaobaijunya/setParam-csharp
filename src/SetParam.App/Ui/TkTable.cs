@@ -61,6 +61,21 @@ public sealed class TkTable : UserControl
 
     /// <summary>在“音”标题列按下时 = 整行选择（旧版 tktable 点行标题选整行）。</summary>
     private bool _rowSelect;
+
+    /// <summary>
+    /// 标题区选择模式：0=单元格/矩形，1=整行（点“音”列标题），2=整列（点顶部参数表头），3=全表（左上角）。
+    /// 旧版 Tktable 设了 <c>-titlerows 1 -titlecols 1 -selectmode extended</c>，点标题会选中整行/整列。
+    /// </summary>
+    private int _titleSelectMode;
+
+    /// <summary>各列宽度（DIP）；索引 0 是“音”标题列。旧版 tktable 可拖动标题边界改列宽。</summary>
+    private readonly double[] _columnWidths = CreateDefaultColumnWidths();
+
+    /// <summary>正在拖动的列（-1 = 没在调整列宽）。</summary>
+    private int _resizeColumn = -1;
+    private double _resizeStartX;
+    private double _resizeStartWidth;
+
     private int _firstRow;
     private int _editRow = -1;
     private int _editColumn = -1;
@@ -183,8 +198,77 @@ public sealed class TkTable : UserControl
 
     public int VisibleRows => Math.Max((int)((_surface.Bounds.Height - HeaderHeight) / RowHeight), 1);
 
+    private static double[] CreateDefaultColumnWidths()
+    {
+        var widths = new double[ColumnCount];
+        widths[0] = TitleWidth;
+        for (var column = 1; column < ColumnCount; column++)
+        {
+            widths[column] = ColumnWidth;
+        }
+
+        return widths;
+    }
+
+    /// <summary>第 <paramref name="column"/> 列的宽度（DIP）。</summary>
+    public double WidthOf(int column)
+        => _columnWidths[Math.Clamp(column, 0, ColumnCount - 1)];
+
+    /// <summary>第 <paramref name="column"/> 列左边界（DIP，相对表格）。</summary>
+    public double LeftOf(int column)
+    {
+        var x = 0d;
+        for (var i = 0; i < column && i < ColumnCount; i++)
+        {
+            x += _columnWidths[i];
+        }
+
+        return x;
+    }
+
+    /// <summary>按 x 坐标命中列（表头/数据通用）。</summary>
+    private int ColumnAt(double x)
+    {
+        var left = _columnWidths[0];
+        if (x < left)
+        {
+            return 0;
+        }
+
+        for (var column = 1; column < ColumnCount; column++)
+        {
+            left += _columnWidths[column];
+            if (x < left)
+            {
+                return column;
+            }
+        }
+
+        return ColumnCount - 1;
+    }
+
+    /// <summary>表头里 x 附近（±3px）的列右边界；没有则返回 -1。</summary>
+    internal int HeaderBorderAt(double x)
+    {
+        var left = 0d;
+        for (var column = 0; column < ColumnCount; column++)
+        {
+            left += _columnWidths[column];
+            if (Math.Abs(x - left) <= 3)
+            {
+                return column;
+            }
+        }
+
+        return -1;
+    }
+
+
     /// <summary>正在用鼠标拖拽选择矩形区域（供主窗口跳过 AutoFocus 改列）。</summary>
     public bool IsDragSelecting => _dragSelect;
+
+    /// <summary>当前是“标题点选”（整行/整列/全表），AutoFocus 不应改列。</summary>
+    public bool IsTitleSelection => _titleSelectMode != 0;
 
     public event EventHandler? SelectionChanged;
 
@@ -315,17 +399,40 @@ public sealed class TkTable : UserControl
             return;
         }
 
-        var row = (int)((point.Y - HeaderHeight) / RowHeight) + _firstRow;
-        row = Math.Clamp(row, 0, _entries.Count - 1);
-        var column = point.X < TitleWidth
-            ? 0
-            : Math.Clamp(1 + (int)((point.X - TitleWidth) / ColumnWidth), 1, ColumnCount - 1);
+        // 表头按下：点顶部参数名 = 选整列；点左上角 = 全表（旧版 Tktable 的 title 行为）。
+        if (point.Y < HeaderHeight)
+        {
+            var headerColumn = ColumnAt(point.X);
+            var mode = headerColumn == 0 ? 3 : 2;
+            if (!extend)
+            {
+                _anchorRow = 0;
+                _anchorColumn = Math.Max(headerColumn, 1);
+            }
+
+            _titleSelectMode = mode;
+            _rowSelect = false;
+            _selectedColumn = Math.Max(headerColumn, 1);
+            _dragSelect = !doubleClick;
+            _surface.InvalidateVisual();
+            // 表头点选不改变当前行，不需要让主窗口重新 LoadEntry（也不应触发 AutoFocus 改列）。
+            if (doubleClick)
+            {
+                _dragSelect = false;
+            }
+
+            return;
+        }
+
+        var row = RowAt(point.Y);
+        var column = ColumnAt(point.X);
 
         var changed = row != _selectedRow;
         if (!extend)
         {
             // 标题列（音）按下 = 整行选择；参数列按下 = 单元格/矩形选择。
             _rowSelect = column == 0;
+            _titleSelectMode = _rowSelect ? 1 : 0;
         }
 
         _selectedRow = row;
@@ -349,6 +456,9 @@ public sealed class TkTable : UserControl
         }
     }
 
+    private int RowAt(double y)
+        => Math.Clamp((int)((y - HeaderHeight) / RowHeight) + _firstRow, 0, _entries.Count - 1);
+
     internal void ExtendSelection(Point point)
     {
         if (!_dragSelect || _entries.Count == 0)
@@ -356,18 +466,48 @@ public sealed class TkTable : UserControl
             return;
         }
 
-        var row = (int)((point.Y - HeaderHeight) / RowHeight) + _firstRow;
-        row = Math.Clamp(row, 0, _entries.Count - 1);
-        var column = point.X < TitleWidth
-            ? 0
-            : Math.Clamp(1 + (int)((point.X - TitleWidth) / ColumnWidth), 1, ColumnCount - 1);
-        if (row == _selectedRow && column == _selectedColumn)
+        if (_titleSelectMode is 2 or 3)
+        {
+            // 整列选择：拖动只改列范围（模式 3 的左上角全选不扩展）。
+            if (_titleSelectMode == 3)
+            {
+                return;
+            }
+
+            var column = Math.Clamp(ColumnAt(point.X), 1, ColumnCount - 1);
+            if (column == _selectedColumn)
+            {
+                return;
+            }
+
+            _selectedColumn = column;
+            _surface.InvalidateVisual();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        var row = RowAt(point.Y);
+        if (_titleSelectMode == 1)
+        {
+            if (row == _selectedRow)
+            {
+                return;
+            }
+
+            _selectedRow = row;
+            _surface.InvalidateVisual();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        var cellColumn = Math.Clamp(ColumnAt(point.X), 1, ColumnCount - 1);
+        if (row == _selectedRow && cellColumn == _selectedColumn)
         {
             return;
         }
 
         _selectedRow = row;
-        _selectedColumn = column;
+        _selectedColumn = cellColumn;
         _surface.InvalidateVisual();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -378,20 +518,87 @@ public sealed class TkTable : UserControl
         _surface.InvalidateVisual();
     }
 
+    internal bool IsResizingColumn => _resizeColumn >= 0;
+
+    internal void BeginColumnResize(int column, double x)
+    {
+        _resizeColumn = Math.Clamp(column, 0, ColumnCount - 1);
+        _resizeStartX = x;
+        _resizeStartWidth = _columnWidths[_resizeColumn];
+        _dragSelect = false;
+    }
+
+    internal void ResizeColumn(double x)
+    {
+        if (_resizeColumn < 0)
+        {
+            return;
+        }
+
+        // 旧版列宽可拖动；下限 40px（保证数字仍可读），上限 400px。
+        // 表格没有横向滚动，因此再限制为“不把最右列挤出可视区”。
+        var total = 0d;
+        for (var column = 0; column < ColumnCount; column++)
+        {
+            total += _columnWidths[column];
+        }
+
+        var available = Math.Max(_surface.Bounds.Width, 0);
+        var maxWidth = Math.Max(40, _resizeStartWidth + Math.Max(available - total, 0));
+        var width = Math.Clamp(_resizeStartWidth + (x - _resizeStartX), 40, Math.Min(400, maxWidth));
+        if (Math.Abs(width - _columnWidths[_resizeColumn]) < 0.5)
+        {
+            return;
+        }
+
+        _columnWidths[_resizeColumn] = width;
+        _surface.InvalidateVisual();
+    }
+
+    internal void EndColumnResize()
+    {
+        _resizeColumn = -1;
+        _surface.Cursor = null;
+    }
+
+    internal void UpdatePointer(Point point)
+    {
+        if (_resizeColumn >= 0)
+        {
+            _surface.Cursor = new Cursor(StandardCursorType.SizeWestEast);
+            return;
+        }
+
+        _surface.Cursor = point.Y < HeaderHeight && HeaderBorderAt(point.X) >= 0
+            ? new Cursor(StandardCursorType.SizeWestEast)
+            : null;
+    }
+
     private (int FirstRow, int FirstColumn, int LastRow, int LastColumn) SelectionRect()
     {
         var firstRow = _anchorRow <= _selectedRow ? _anchorRow : _selectedRow;
         var lastRow = _anchorRow >= _selectedRow ? _anchorRow : _selectedRow;
-        if (_rowSelect)
-        {
-            // 整行选择：横向覆盖 1..ColumnCount-1（旧版点行标题后命令作用于整行）。
-            return (firstRow, 1, lastRow, ColumnCount - 1);
-        }
 
-        return (firstRow,
-            _anchorColumn <= _selectedColumn ? _anchorColumn : _selectedColumn,
-            lastRow,
-            _anchorColumn >= _selectedColumn ? _anchorColumn : _selectedColumn);
+        switch (_titleSelectMode)
+        {
+            case 3:
+                // 左上角：整张表。
+                return (0, 1, Math.Max(_entries.Count - 1, 0), ColumnCount - 1);
+            case 2:
+                // 点参数表头：整列（所有行）。
+                return (0,
+                    Math.Clamp(Math.Min(_anchorColumn, _selectedColumn), 1, ColumnCount - 1),
+                    Math.Max(_entries.Count - 1, 0),
+                    Math.Clamp(Math.Max(_anchorColumn, _selectedColumn), 1, ColumnCount - 1));
+            case 1:
+                // 点行标题：整行（1..7 列）。
+                return (firstRow, 1, lastRow, ColumnCount - 1);
+            default:
+                return (firstRow,
+                    _anchorColumn <= _selectedColumn ? _anchorColumn : _selectedColumn,
+                    lastRow,
+                    _anchorColumn >= _selectedColumn ? _anchorColumn : _selectedColumn);
+        }
     }
 
     /// <summary>当前矩形选区（用于复制/批量改值）。</summary>
@@ -626,7 +833,7 @@ public sealed class TkTable : UserControl
 
         var (x, y) = CellPosition(row, column);
         _editor.Margin = new Thickness(x + 2, y + 2, 0, 0);
-        _editor.Width = ColumnWidth + 2;
+        _editor.Width = WidthOf(column) + 2;
         _editor.Height = RowHeight + 1;
         _editor.FontSize = FontSize;
         _editor.Text = initial ?? CellText(_entries[row], column);
@@ -813,7 +1020,7 @@ public sealed class TkTable : UserControl
     private (double X, double Y) CellPosition(int row, int column)
     {
         var y = HeaderHeight + ((row - _firstRow) * RowHeight);
-        var x = column == 0 ? 0 : TitleWidth + ((column - 1) * ColumnWidth);
+        var x = LeftOf(column);
         return (x, y);
     }
 
@@ -851,7 +1058,7 @@ public sealed class TkTable : UserControl
         var fontSize = FontSize;
 
         // 标题列（整个高度）
-        context.FillRectangle(titleBrush, new Rect(0, 0, TitleWidth, height));
+        context.FillRectangle(titleBrush, new Rect(0, 0, WidthOf(0), height));
 
         var visible = Math.Min(VisibleRows, Math.Max(_entries.Count - _firstRow, 0));
         var (selFirstRow, selFirstColumn, selLastRow, selLastColumn) = SelectionRect();
@@ -863,37 +1070,38 @@ public sealed class TkTable : UserControl
 
             for (var column = 1; column < ColumnCount; column++)
             {
-                var x = TitleWidth + ((column - 1) * ColumnWidth);
-                var rect = new Rect(x, y, ColumnWidth, RowHeight);
+                var x = LeftOf(column);
+                var w = WidthOf(column);
+                var rect = new Rect(x, y, w, RowHeight);
                 var selected = row >= selFirstRow && row <= selLastRow &&
                                column >= selFirstColumn && column <= selLastColumn;
                 var active = row == _selectedRow && column == _selectedColumn;
                 context.FillRectangle(selected ? selectedBrush : cellBrush, rect);
-                context.DrawLine(gridPen, new Point(x + ColumnWidth - 1, y), new Point(x + ColumnWidth - 1, y + RowHeight));
-                context.DrawLine(gridPen, new Point(x, y + RowHeight - 1), new Point(x + ColumnWidth, y + RowHeight - 1));
+                context.DrawLine(gridPen, new Point(x + w - 1, y), new Point(x + w - 1, y + RowHeight));
+                context.DrawLine(gridPen, new Point(x, y + RowHeight - 1), new Point(x + w, y + RowHeight - 1));
 
                 if (active)
                 {
-                    context.DrawRectangle(null, new Pen(Brushes.White, 2), new Rect(x + 1, y + 1, ColumnWidth - 2, RowHeight - 2));
+                    context.DrawRectangle(null, new Pen(Brushes.White, 2), new Rect(x + 1, y + 1, w - 2, RowHeight - 2));
                 }
 
                 var text = CellText(entry, column);
                 DrawText(context, text, normal, fontSize, selected ? Brushes.White : textBrush,
-                    new Rect(x + 2, y, ColumnWidth - 4, RowHeight),
+                    new Rect(x + 2, y, w - 4, RowHeight),
                     column is 6 or 7 ? TextAlignment.Left : TextAlignment.Center);
             }
 
             // 标题列文字（文件名不带 .wav）
             DrawText(context, entry.FileId, normal, fontSize, titleTextBrush,
-                new Rect(4, y, TitleWidth - 8, RowHeight), TextAlignment.Left);
+                new Rect(4, y, WidthOf(0) - 8, RowHeight), TextAlignment.Left);
         }
 
         // 标题行
         context.FillRectangle(titleBrush, new Rect(0, 0, width, HeaderHeight));
         for (var column = 0; column < ColumnCount; column++)
         {
-            var x = column == 0 ? 0 : TitleWidth + ((column - 1) * ColumnWidth);
-            var w = column == 0 ? TitleWidth : ColumnWidth;
+            var x = LeftOf(column);
+            var w = WidthOf(column);
             if (column > 0)
             {
                 context.DrawLine(gridPen, new Point(x - 1, 0), new Point(x - 1, HeaderHeight));
@@ -958,30 +1166,79 @@ public sealed class TkTable : UserControl
             Focus();
             var point = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
-            if (props.IsLeftButtonPressed || props.IsRightButtonPressed)
+
+            // 旧版 Tktable 的右键只弹菜单，不改变当前选区；这里不能走 OnSurfacePressed。
+            if (props.IsRightButtonPressed)
             {
-                owner.OnSurfacePressed(point,
-                    props.IsLeftButtonPressed && e.ClickCount >= 2,
-                    e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-                e.Pointer.Capture(this);
-                e.Handled = true;
+                e.Handled = false;
+                return;
             }
+
+            if (!props.IsLeftButtonPressed)
+            {
+                return;
+            }
+
+            // 表头边界：拖动调整列宽（旧版 -bordercursor fleur + tktable 原生列宽拖拽）。
+            if (point.Y < TkTable.HeaderHeight)
+            {
+                var border = owner.HeaderBorderAt(point.X);
+                if (border >= 0)
+                {
+                    owner.BeginColumnResize(border, point.X);
+                    e.Pointer.Capture(this);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            owner.OnSurfacePressed(point,
+                e.ClickCount >= 2,
+                e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            e.Pointer.Capture(this);
+            e.Handled = true;
         }
 
         protected override void OnPointerMoved(PointerEventArgs e)
         {
             base.OnPointerMoved(e);
+            var point = e.GetPosition(this);
+            owner.UpdatePointer(point);
+            if (owner.IsResizingColumn)
+            {
+                owner.ResizeColumn(point.X);
+                e.Handled = true;
+                return;
+            }
+
             if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
-                owner.ExtendSelection(e.GetPosition(this));
+                owner.ExtendSelection(point);
             }
         }
 
         protected override void OnPointerReleased(PointerReleasedEventArgs e)
         {
             base.OnPointerReleased(e);
+            if (owner.IsResizingColumn)
+            {
+                owner.EndColumnResize();
+                e.Pointer.Capture(null);
+                e.Handled = true;
+                return;
+            }
+
             owner.EndDragSelect();
             e.Pointer.Capture(null);
+        }
+
+        protected override void OnPointerExited(PointerEventArgs e)
+        {
+            base.OnPointerExited(e);
+            if (!owner.IsResizingColumn)
+            {
+                Cursor = null;
+            }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
