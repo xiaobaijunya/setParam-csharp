@@ -622,3 +622,57 @@ v1.1.11 之后用户实测反馈的 2 个问题。
 - 实机截图：
   - `fix-v1112-table-fill.png`：注释列铺满表格右侧，无空白
   - `fix-v1112-settings-apply-panels.png`：打开详细设置 → 点“应用” → 关闭后频谱/音高仍然显示（修复前会消失）
+
+---
+
+## 17. v1.1.13：F0 钢琴卷帘 + 独立界面状态文件
+
+v1.1.12 之后用户实测反馈的 2 个问题：音高（F0）面板没有原版的钢琴键；每次启动窗口/分栏宽度、
+频谱与音高面板的显隐会回到默认值。
+
+### 17.1 F0 面板补回钢琴卷帘（semitone 模式）
+
+- **原版语义**（`proc-setParam.tcl:4737-4794` 的 `myAxis`）：`f0(unit)=semitone` 时不画三条数字刻度，
+  而是在 40px 纵轴列里画钢琴卷帘：
+  - 左半（20px）是键盘：每个黑键画 `#d0d0d0` 的短矩形（高度 `2×int(ppd/2)+1`，上限 10px/边）；
+  - 右半是黑键横线（`#000000`）与 `C2..` 音名（`-anchor w`，垂直居中）；
+  - E/F、B/C 的白键分界面画贯穿整条轴宽的黑线；最低一个可见音若不是 C，再补一条白线和音名。
+  非 semitone（Hz）时才走 `0.2/0.5/1/2/...` 刻度阶梯。
+- **根因**：C# 的 `ParamCanvas.DrawF0` 在 semitone 模式下只画 max/中值/min 三条音名，
+  没有任何键盘绘制（v1.1.12 及以前一直如此）。
+- **修复**：新增 `ParamCanvas.DrawPianoRoll`，按旧版坐标模型绘制（键盘 20 DIP、黑键块、E/F 与 B/C
+  分界、C 八度音名、最低可见音白线）。所有 y 坐标继续用与 F0 数据点/横线相同的 `MapY`，保证音名与
+  蓝点对齐；绘图顺序在数据点之后、面板分隔线之前。
+- **验证**：截图 `fix-v1113-f0-axis-before.png`（只有 3 条音名）→ `fix-v1113-f0-piano-roll.png`
+  + 放大图 `fix-v1113-f0-piano-roll-crop.png`（能看到 C4/C3/C2、黑键短块与 E/F、B/C 分界线）。
+
+### 17.2 独立的界面状态文件 `ui-state.json`
+
+- **根因**：窗口宽度、参数表/波形分栏宽度、表格列宽、面板显隐与高度此前只零散地存在
+  `settings.json` 的 `View` 里，且只在正常退出时 `CaptureViewState()` 写盘：
+  - 主窗口尺寸、GridSplitter 分栏、`TkTable` 列宽根本不持久化；
+  - 直接结束进程/异常退出时，连面板显隐与高度也会丢；
+  - 与详细设置混在同一个文件里，想“重置界面”只能手改 JSON。
+- **修复**：新增 `SetParam.Core.Settings.UiStateSettings` + `UiStateStore`
+  （AOT 源生成 JSON），默认路径 **`%LOCALAPPDATA%\setParam\ui-state.json`**，与 `settings.json` 完全独立：
+  - 存：`windowWidth/Height`、`windowMaximized`、`tableWidth`（左表宽度）、`columnWidths[8]`、
+    `showWave/Spectrum/Power/F0`、四个面板高度；
+  - 每次界面变化后 **600ms 防抖立即写盘**：窗口尺寸变化、拖 GridSplitter（`handledEventsToo` 才能收到
+    Thumb 已处理的事件）、拖列宽（`TkTable.ColumnWidthsChanged`）、菜单/画布右键切换面板、
+    拖面板高度/Ctrl+Shift+滚轮、详细设置 Apply/OK；退出时再同步落盘一次；
+  - 启动时 `ApplyUiState()` 恢复窗口尺寸、分栏、列宽与面板；`settings.json` 的 `View` 不再覆盖面板
+    显隐/高度（否则删掉 `ui-state.json` 也会被旧 View 顶回去）；
+  - **删除 `ui-state.json` 后下一次启动即回到默认界面**（1506×560、左表 812、只显示波形），
+    详细设置（F0 单位、频谱参数、编码等）不受影响；恢复前不会创建新文件。
+- **验证**：
+  - `fix-v1113-ui-state-restored.png`：手工写入 1400×800、tableWidth=700、频谱/能量/音高全开、
+    F0=200 后重启，窗口/分栏/面板全部按文件恢复；
+  - 实测拖分栏 → `ui-state.json` 的 `tableWidth` 从 833.3 变 900；拖列宽 → `columnWidths[1]` 58→98；
+    最大化 → `windowMaximized=true` 且保留还原尺寸；还原后自动回 `false`；
+  - `fix-v1113-ui-state-default.png`：关闭程序 → 删除 `ui-state.json` → 重启，回到默认界面且文件未被重建。
+
+### 17.3 验证汇总
+
+- 构建 0 warning / 0 error；单测 **317 passed**（新增 `UiStateStoreTests` 4 个）。
+- 版本号四个字段升至 **1.1.13**。
+

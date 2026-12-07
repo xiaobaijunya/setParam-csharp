@@ -164,6 +164,38 @@ public sealed class TkTable : UserControl
         };
     }
 
+    /// <summary>用户拖动表头改变列宽后触发（供主窗口把列宽写进 ui-state.json）。</summary>
+    public event Action? ColumnWidthsChanged;
+
+    /// <summary>返回当前各列宽度的副本（索引 0 = “音频”标题列）。</summary>
+    public double[] GetColumnWidths() => (double[])_columnWidths.Clone();
+
+    /// <summary>
+    /// 恢复各列宽度；忽略非有限值/非正数，宽度夹在 40–400 DIP（与拖动时一致）。
+    /// 数组比列数短时，缺的列保持默认值。
+    /// </summary>
+    public void SetColumnWidths(IReadOnlyList<double>? widths)
+    {
+        if (widths is null || widths.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _columnWidths.Length && i < widths.Count; i++)
+        {
+            var width = widths[i];
+            if (!double.IsFinite(width) || width <= 0)
+            {
+                continue;
+            }
+
+            _columnWidths[i] = Math.Clamp(width, 40, 400);
+        }
+
+        UpdateHorizontalBar();
+        _surface.InvalidateVisual();
+    }
+
     public IReadOnlyList<OtoEntry> Entries
     {
         get => _entries;
@@ -634,8 +666,13 @@ public sealed class TkTable : UserControl
 
     internal void EndColumnResize()
     {
+        var changed = _resizeColumn >= 0;
         _resizeColumn = -1;
         _surface.Cursor = null;
+        if (changed)
+        {
+            ColumnWidthsChanged?.Invoke();
+        }
     }
 
     internal void UpdatePointer(Point point)

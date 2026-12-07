@@ -31,9 +31,9 @@
         </Border>
 
         <!-- 本体：左参数表 / 右波形（合并窗口的既有优化） -->
-        <Grid Grid.Row="2" ColumnDefinitions="812,4,*">
+        <Grid x:Name="BodyGrid" Grid.Row="2" ColumnDefinitions="812,4,*">
             <ui:TkTable x:Name="ParamTable" Grid.Column="0" />
-            <GridSplitter Grid.Column="1" Width="4" Background="#A0A0A0"
+            <GridSplitter x:Name="TableSplitter" Grid.Column="1" Width="4" Background="#A0A0A0"
                           ResizeDirection="Columns" />
             <Grid Grid.Column="2" RowDefinitions="*,Auto">
                 <ui:ParamCanvas x:Name="Canvas" Grid.Row="0" />

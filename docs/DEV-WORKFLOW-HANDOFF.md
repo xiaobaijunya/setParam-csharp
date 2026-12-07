@@ -1,7 +1,7 @@
 # setParam C# / Avalonia：下一个窗口的开发交接（bug 修复与优化）
 
 > 目的：把「怎么改、怎么验、怎么发版」交接给下一个会话，避免重新啃 2800 行审计报告。
-> 当前基线：**v1.1.12**（commit `66c7194`，tag `v1.1.12`），`dotnet test` **313 passed**。
+> 当前基线：**v1.1.13**（F0 钢琴卷帘 + `ui-state.json`），`dotnet test` **317 passed**。
 > 详细审计/历史见：`docs/ALIGN-AUDIT.md`、`TEST-REPORT.md`、`docs/ALIGN-HANDOFF.md`（本文件只讲工作流）。
 
 ---
@@ -12,7 +12,7 @@
 cd G:\Coding\newsetparam
 Get-Process setParam -ErrorAction SilentlyContinue | Stop-Process -Force   # 跑着 exe 时 build 会文件锁
 dotnet build setParam.slnx -c Release                                      # 必须 0 warning / 0 error
-dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313 passed
+dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 317 passed
 .\run.cmd                                                                  # 启动刚编译的 Release
 # 指定声库：
 .\src\SetParam.App\bin\Release\net10.0\setParam.exe --voicebank G:\Coding\newsetparam\sandbox-run\multi
@@ -20,7 +20,9 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313
 
 - 旧版 Tcl 唯一事实来源：`ref-b170506\setParam-english-4.0-b170506\`（**Shift-JIS**，直接读会乱码；见 §6）。
 - 测试声库：`sandbox-run\voicebank`（正记法 1 行）、`sandbox-run\neg`（负记法 1 行）、`sandbox-run\multi`（5 行同 wav）。
-- 用户设置：`%LOCALAPPDATA%\setParam\settings.json`。**每次 GUI 测试前先复制备份，测完还原**（我们改了面板高度/显隐会影响用户下次启动）。
+- 用户设置：`%LOCALAPPDATA%\setParam\settings.json`；**界面状态**：`%LOCALAPPDATA%\setParam\ui-state.json`
+  （窗口/分栏/列宽/面板显隐与高度；删掉它就恢复默认界面，不会动详细设置）。
+  **每次 GUI 测试前先复制备份两个 json，测完还原**（我们改了面板高度/显隐会影响用户下次启动）。
 
 ---
 
@@ -44,9 +46,10 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313
 | 文件 | 职责 | 注意 |
 | --- | --- | --- |
 | `src\SetParam.App\MainWindow.axaml.cs`（≈5800 行） | 菜单、快捷键、命令、对话框接线、设置应用/持久化、文件 I/O、播放 | 巨型文件；按方法名搜，不要通读。关键：`OnKeyDown`、`BuildMenu`、`ApplySettings`、`CaptureViewState`、`OpenSettings`、`ShowSet`、`LoadVoicebank`、`OnClosing`、`LayoutPanels` |
-| `src\SetParam.App\Ui\ParamCanvas.cs`（≈2000 行） | 波形/频谱/能量/F0 绘制、参数线拖拽、缩放/滚动、面板高度拖拽、右键菜单 | 面板高度模型见 §3.3；绘制顺序：各面板 → 时间轴 → `DrawParams` |
-| `src\SetParam.App\Ui\TkTable.cs`（≈1200 行） | 自绘参数表：列宽、选区、编辑、右键菜单、横向滚动 | 列宽/拉伸/滚动见 §3.2；表头选择模式见 §3.2 |
-| `src\SetParam.App\SettingsWindow.axaml(.cs)` | 详细设置；与 `SetParamSettings` 双向同步 | 它直接修改共享的 `Settings` 对象，**不碰 `View`** |
+| `src\SetParam.App\Ui\ParamCanvas.cs`（≈2000 行） | 波形/频谱/能量/F0 绘制、参数线拖拽、缩放/滚动、面板高度拖拽、右键菜单 | 面板高度模型见 §3.3；绘制顺序：各面板 → 时间轴 → `DrawParams`；F0 semitone 钢琴卷帘在 `DrawPianoRoll`（旧版 `myAxis`） |
+| `src\SetParam.App\Ui\TkTable.cs`（≈1200 行） | 自绘参数表：列宽、选区、编辑、右键菜单、横向滚动 | 列宽/拉伸/滚动见 §3.2；`GetColumnWidths/SetColumnWidths` + `ColumnWidthsChanged` 供 ui-state 持久化 |
+| `src\SetParam.App\SettingsWindow.axaml(.cs)` | 详细设置；与 `SetParamSettings` 双向同步 | 它直接修改共享的 `Settings` 对象，**不碰 `View`/`UiState`** |
+| `src\SetParam.Core\Settings\UiStateSettings.cs` / `UiStateStore.cs` | 界面状态（窗口/分栏/列宽/面板）与 `%LOCALAPPDATA%\setParam\ui-state.json` | 每次变化防抖写盘；启动 `ApplyUiState` 恢复；删除文件=默认界面 |
 | `src\SetParam.App\Views\**` | 各工具窗（Estimate/GenParam/UttTiming/CutWav/...） | 大部分有独立 JSON 持久化 |
 | `src\SetParam.Core\Oto\**` | oto 解析/写回、参数约束、别名/モーラ | `ParamConstraints` 是拖拽语义核心 |
 | `src\SetParam.Core\Dsp\**` | 频谱/功率/F0/推定/合成辅助 | F0 用 pYIN 移植 |
@@ -60,10 +63,18 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313
 ### 3.1 设置与持久化
 
 - `SetParamSettings` 分层：`Encoding/Editing/Appearance/Waveform/Spectrum/F0/Power/View/RecentFolders...`。
-- `ViewStateSettings` 存：面板显隐与高度、setS/setP、minusO/blankBroom、cutBlank、timing/clickPlay、时间轴/BPM、alpha、alwaysOnTop、sampleRate。
-- **关键**：画布上的面板显隐/高度只在 `CaptureViewState()` 时回写 `_settings.View`（退出、保存设置时）。
-  因此任何“会调用 `ApplySettings()`”的入口（打开详细设置、Apply/OK）都必须**先 `CaptureViewState()`**，否则会用旧 View 覆盖画布 → 面板消失（v1.1.12 已修，别改回去）。
-- `ApplySettings()` 是“模型 → 画布”的单向应用，不负责保存。
+- **`View` 里的面板显隐/高度已不再参与启动恢复**：它们和窗口尺寸、分栏、列宽一起由独立的
+  `%LOCALAPPDATA%\setParam\ui-state.json`（`UiStateSettings`/`UiStateStore`）负责。
+  - 变化即存：窗口 `SizeChanged`、GridSplitter 释放（Thumb 会 Handled，必须 `AddHandler(..., handledEventsToo:true)`）、
+    `TkTable.ColumnWidthsChanged`、`Canvas.HeightRequested`、菜单勾选、详细设置 Apply/OK、`OnClosing`。
+  - 600ms 防抖；启动 `OnAfterFirstRender → ApplySettings → ApplyUiState`。
+  - **删掉 `ui-state.json` = 默认界面**（1506×560、左表 812、只显示波形）；不要把面板状态再读回 `settings.View`。
+- `ViewStateSettings` 仍存：setS/setP、minusO/blankBroom、cutBlank、timing/clickPlay、时间轴/BPM、alpha、
+  alwaysOnTop、sampleRate；`View.Show*/Height` 字段只为兼容旧 JSON 保留，不读。
+- `ApplySettings()` 是“模型 → 画布”的单向应用，不负责保存，也不再改写面板显隐/高度。
+- 画布上的面板显隐/高度只在 `CaptureViewState()` 时回写 `_settings.View`；`ApplyUiState()`/`CaptureUiState()` 负责 ui-state。
+- 任何“会调用 `ApplySettings()`”的入口都**不需要**先 `CaptureViewState()` 来保护面板了（ApplySettings 已不碰面板），
+  但保留调用无副作用。
 
 ### 3.2 表格（`TkTable`）
 
@@ -90,6 +101,10 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313
 - 启动 `LayoutPanels` 会把“固定面板总高挤掉波形最小高度”的坏存档按比例缩回（旧版拖坏可能存下 `powerHeight=425`）。
 - 功率面板：`RebuildAnalysis` 的触发条件是 `ShowSpectrum || ShowF0 || ShowPower`（漏了 power 会空白）；
   `DrawPower` 在 `max-min < 1dB` 时按中点 ±0.5 显示（避免恒定音量被浮点噪声放大成满幅锯齿）。
+- F0 面板 semitone 模式：纵轴不是三条数字，而是钢琴卷帘（`DrawPianoRoll`，旧版 `myAxis`
+  `proc-setParam.tcl:4737-4794`）——左 20 DIP 黑键 `#d0d0d0` 短块、右 20 DIP 黑键横线/C 音名、
+  E/F 与 B/C 整宽分界、最低可见音补白线+音名。Hz 模式仍显示 max/中值/min 三条数字。
+  y 坐标必须和 F0 数据点共用同一个 `MapY`，否则音名会和蓝点错位。
 
 ### 3.4 参数拖拽 / 约束
 
@@ -133,7 +148,7 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 313
 # 1) 确认干净
 git status --short
 # 2) 版本号（csproj 四个字段）
-# 3) 构建 + 测试（0 warning / 0 error；313+ passed）
+# 3) 构建 + 测试（0 warning / 0 error；317+ passed）
 # 4) 提交（一个主题一个 commit，中文说明，带 TEST-REPORT/ALIGN-AUDIT 编号）
 git add ...; git commit -m "fix: ..."
 git push origin master
@@ -178,9 +193,10 @@ foreach ($rel in @("source\proc-setParam.tcl","source\setParam.tcl","source\glob
 
 按优先级：
 
-1. **列宽/滚动位置持久化**：目前重启回默认（旧版 Tktable 也如此，但用户可能希望记住）。
+1. ~~列宽/滚动位置持久化~~：列宽已进 `ui-state.json`；表格/画布的横向滚动位置还没存。
 2. **表格横向滚动只靠底部条**：可加 Shift+滚轮 / 横向滚轮。
-3. **表格区域宽度**：现在用“注释列铺满”消除空白；若用户更想要“表格缩到内容宽、波形变宽”，需改 `MainWindow.axaml` 的 `ColumnDefinitions="812,4,*"` 为 Auto + 动态 `Width`。
+3. **表格区域宽度**：现在由 `ui-state.json` 的 `tableWidth` 记住 GridSplitter 位置（默认 812）；若用户更想要
+   “表格缩到内容宽、波形变宽”，可把 `MainWindow.axaml` 的 `ColumnDefinitions="812,4,*"` 改成 Auto + 动态 `Width`。
 4. **面板显隐时主窗口高度不联动**（旧版 `wm geometry` 会随面板增高/变矮）；目前只做面板高度记忆。
 5. **`preEstimateParam`** 还没把 HPF/LPF 滤波后的 wav 传进去（统计量按未滤波 wav 算）。
 6. **`doGenParam` 的 F0 窗长**仍 0.02s（旧版 `f0(windowLength)=0.01`）。
@@ -200,4 +216,4 @@ foreach ($rel in @("source\proc-setParam.tcl","source\setParam.tcl","source\glob
 - 不 commit 生成物：`bin/obj/.audit` 已忽略。
 - 版本号只在发版提交里改；不要一个 bug 改一次版本。
 - 改完必须重启程序再截图（`dotnet build` 不会更新正在跑的 exe）。
-- UI 没有自动化测试：Core 逻辑尽量补单测（当前 313 个），UI 只做手工截图验证。
+- UI 没有自动化测试：Core 逻辑尽量补单测（当前 317 个），UI 只做手工截图验证。

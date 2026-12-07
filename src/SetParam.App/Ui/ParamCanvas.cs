@@ -1066,11 +1066,99 @@ public sealed class ParamCanvas : Control
         var minLabel = F0UseSemitone
             ? SemitoneName(min)
             : ((int)min).ToString(CultureInfo.InvariantCulture);
+
+        if (F0UseSemitone)
+        {
+            // 旧版 myAxis（proc-setParam.tcl:4748-4794）在 semitone 模式下不画三条数字，
+            // 而是在 y 轴列里画钢琴卷帘（左半键盘 + 右半黑键横线/音名）。
+            DrawPianoRoll(context, top, height, min, max);
+            return;
+        }
+
         DrawRightText(context, maxLabel, (int)top + 4, Ink, 8);
         var middle = (min + max) / 2;
         DrawRightText(context, F0UseSemitone ? SemitoneName(middle) : ((int)middle).ToString(CultureInfo.InvariantCulture),
             (int)(top + (height / 2)) - 5, Ink, 8);
         DrawRightText(context, minLabel, (int)(top + height) - 12, Ink, 8);
+    }
+
+    /// <summary>
+    /// 旧版 myAxis 的钢琴卷帘（semitone 模式，proc-setParam.tcl:4748-4794）：
+    /// 纵轴列左半是键盘（黑键 #d0d0d0 短块），右半是黑键横线和 C 音名；
+    /// E/F、B/C 的分界横线贯穿整个轴宽；最低一个可见音再单独标注音名。
+    /// 只在 <see cref="F0UseSemitone"/> 时调用，和旧版一样替换掉三条数字刻度。
+    /// </summary>
+    private void DrawPianoRoll(DrawingContext context, double top, double height, double min, double max)
+    {
+        if (height <= 0 || max <= min)
+        {
+            return;
+        }
+
+        // 旧版 $v(yaxisw)=40，kokkenW = width/2 = 20。
+        var axisWidth = (double)YAxisWidth;
+        var keyWidth = axisWidth / 2;
+        var blackKeyBrush = new SolidColorBrush(Color.FromRgb(0xD0, 0xD0, 0xD0));
+        var linePen = new Pen(new SolidColorBrush(Ink), 1);
+        var whiteLinePen = new Pen(Brushes.White, 1);
+
+        // MapY 与上面的音高数据/横线保持一致（上下各留 2px 余量）。
+        double MapY(double semitone) => top + height - 2 - ((semitone - min) / (max - min) * (height - 4));
+        var halfStep = (height - 4) / (max - min) / 2;
+
+        // 只画可见范围内的半音；范围由用户设置，正常 30–60 个音。
+        var first = (int)Math.Ceiling(min);
+        var last = (int)Math.Floor(max);
+        if (last < first)
+        {
+            return;
+        }
+
+        if (last - first > 512)
+        {
+            last = first + 512;
+        }
+
+        for (var semitone = first; semitone <= last; semitone++)
+        {
+            var y = MapY(semitone);
+            var pitchClass = ((semitone % 12) + 12) % 12;
+            if (pitchClass is 1 or 3 or 6 or 8 or 10)
+            {
+                // 黑键：键盘区左侧一块短矩形（高度最多 10px，与旧版 kokkenHH 一致）。
+                var halfBlock = Math.Min(halfStep, 10);
+                context.FillRectangle(blackKeyBrush,
+                    new Rect(0, y - halfBlock, keyWidth, (halfBlock * 2) + 1));
+                context.DrawLine(linePen, new Point(keyWidth, y), new Point(axisWidth, y));
+            }
+            else if (pitchClass is 4 or 11)
+            {
+                // E/F、B/C 是白键分界：旧版在 y1 - kokken（半音）处画整宽黑线。
+                var boundaryY = y - halfStep;
+                context.DrawLine(linePen, new Point(0, boundaryY), new Point(axisWidth, boundaryY));
+            }
+            else if (pitchClass == 0)
+            {
+                DrawAxisKeyLabel(context, $"C{(semitone / 12) - 1}", keyWidth, y, Ink);
+            }
+        }
+
+        // 旧版 first 标记的是“最低一个可见音”：若不是 C，补一条白线和音名。
+        var lowestClass = ((first % 12) + 12) % 12;
+        if (lowestClass != 0)
+        {
+            var y = MapY(first);
+            context.DrawLine(whiteLinePen, new Point(keyWidth, y), new Point(axisWidth, y));
+            DrawAxisKeyLabel(context, SemitoneName(first), keyWidth, y, Ink);
+        }
+    }
+
+    /// <summary>钢琴卷帘右侧的音名：Tk 的 <c>-anchor w</c> 等价于垂直居中、左对齐。</summary>
+    private static void DrawAxisKeyLabel(DrawingContext context, string text, double x, double centerY, Color color)
+    {
+        var formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface("Tahoma"), 8, new SolidColorBrush(color));
+        context.DrawText(formatted, new Point(x, centerY - (formatted.Height / 2)));
     }
 
     private static double HzToSemitone(double hz)
@@ -1660,6 +1748,8 @@ public sealed class ParamCanvas : Control
             // 高度变了：波形/频谱位图必须按新高度重建，否则会被拉伸成“很奇怪”的比例。
             RebuildBitmap();
             UpdateCursor(e.GetPosition(this));
+            // 通知主窗口重新布局并持久化面板高度（ui-state.json）。
+            HeightRequested?.Invoke();
         }
 
         if (_dragKind is not null)
@@ -1749,6 +1839,8 @@ public sealed class ParamCanvas : Control
         // 高度变了：按新高度重建波形/频谱位图（否则旧位图只是被拉伸）。
         RebuildBitmap();
         InvalidateVisual();
+        // 通知主窗口重新布局并持久化面板高度（ui-state.json）。
+        HeightRequested?.Invoke();
     }
 
     /// <summary>

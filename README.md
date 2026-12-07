@@ -1,4 +1,4 @@
-﻿# setParam C# / Avalonia 重写版
+# setParam C# / Avalonia 重写版
 
 [setParam](https://sourceforge.net/projects/setparam/) 是 UTAU 的原音设定（oto.ini）编辑工具，原版使用 Tcl/Tk 8.6 + Snack 2.2 编写。本项目是它的 **C# / Avalonia 重写版**，目标是界面与操作 1:1 复刻旧版，同时保留两项用户要求的优化：
 
@@ -17,6 +17,10 @@
 - 波形拖动：S/O/P/C/E 参数线、推挤/阻挡、`minusO`、`blankBroom`、点击播放左右最近参数区间
 - 全部对话框：Settings、Search、Estimate、GenParam、Change Aliases、Audio I/O、Region Play、Alpha、Auto Focus、BPM、Change Cell/Zoom、Cut WAV、Read UST、SynTest、UttTiming、Transparency、Color Dialog
 - Advanced Settings：颜色、Power、F0 参数写回 `settings.json` 并实时驱动绘制/分析
+- 界面状态：窗口尺寸、参数表/波形分栏宽度、列宽、频谱/功率/F0 面板显隐与高度写入
+  `%LOCALAPPDATA%\setParam\ui-state.json`（每次变化即时保存）；删除该文件即恢复默认界面，
+  不影响 `settings.json` 里的详细设置
+- F0 面板 semitone 模式：纵轴钢琴卷帘（黑键/白键分界/C 音名），与旧版 `myAxis` 一致
 - 频谱：旧版 `color1` / `color2` 调色板
 - 自动推定：CV 的 S/E/C/P/O；VCV 生成、`sortRecList` 别名优先表、MFCC 二次修正
 - F8 先行发声检查（节拍 click + S..E 对齐 P）

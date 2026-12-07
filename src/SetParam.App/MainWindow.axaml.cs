@@ -129,9 +129,49 @@ public partial class MainWindow : Window
     private readonly MenuItem _showPowerItem;
     private readonly MenuItem _showF0Item;
 
+    /// <summary>独立于 settings.json 的界面状态（窗口/分栏/列宽/面板）。</summary>
+    private UiStateSettings _uiState = new();
+    private DispatcherTimer? _uiStateSaveTimer;
+    /// <summary>界面状态恢复完成前不要写盘，否则会用默认值覆盖旧文件。</summary>
+    private bool _uiStateReady;
+    /// <summary>正在拖 GridSplitter；释放时持久化参数表宽度。</summary>
+    private bool _splitterPressed;
+
     public MainWindow()
     {
         InitializeComponent();
+
+        // 界面状态单独存 ui-state.json：启动先恢复窗口尺寸（避免先按默认尺寸显示再跳）。
+        _uiState = UiStateStore.Load();
+        if (_uiState.WindowWidth >= MinWidth)
+        {
+            Width = _uiState.WindowWidth;
+        }
+
+        if (_uiState.WindowHeight >= MinHeight)
+        {
+            Height = _uiState.WindowHeight;
+        }
+
+        SizeChanged += (_, _) => RequestUiStateSave();
+        // GridSplitter/Thumb 自己会处理指针事件（Handled=true），必须用 handledEventsToo 才能收到。
+        TableSplitter.AddHandler(PointerPressedEvent,
+            (_, _) => _splitterPressed = true,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        TableSplitter.AddHandler(PointerReleasedEvent,
+            (_, _) =>
+            {
+                if (_splitterPressed)
+                {
+                    _splitterPressed = false;
+                    RequestUiStateSave();
+                }
+            },
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        ParamTable.ColumnWidthsChanged += RequestUiStateSave;
+
         LocalizationService.Apply(this);
         LocalizationService.LanguageChanged += OnLanguageChanged;
 
@@ -141,6 +181,7 @@ public partial class MainWindow : Window
             Canvas.WaveHeight = value ? Math.Max(100, Canvas.WaveHeight) : 0;
             LayoutPanels();
             Canvas.InvalidateVisual();
+            RequestUiStateSave();
         });
         _showSpectrumItem = CheckItem("Show Spectrum", false, value =>
         {
@@ -148,6 +189,7 @@ public partial class MainWindow : Window
             Canvas.SpectrumHeight = value ? ParamCanvas.DefaultSpecHeight : 0;
             Canvas.RefreshAnalysis();
             LayoutPanels();
+            RequestUiStateSave();
         });
         _showPowerItem = CheckItem("Show Power", false, value =>
         {
@@ -155,6 +197,7 @@ public partial class MainWindow : Window
             Canvas.PowerHeight = value ? ParamCanvas.DefaultPowHeight : 0;
             Canvas.RefreshAnalysis();
             LayoutPanels();
+            RequestUiStateSave();
         });
         _showF0Item = CheckItem("Show F0", false, value =>
         {
@@ -162,6 +205,7 @@ public partial class MainWindow : Window
             Canvas.F0Height = value ? ParamCanvas.DefaultF0Height : 0;
             Canvas.RefreshAnalysis();
             LayoutPanels();
+            RequestUiStateSave();
         });
 
         // 播放自然结束后刷新状态栏（旧版 snd play -command 回调清 v(playStatus)）。
@@ -184,6 +228,7 @@ public partial class MainWindow : Window
         {
             LayoutPanels();
             SyncShowMenuChecks();
+            RequestUiStateSave();
         };
         Canvas.ClickPlayRangeRequested += (start, end) =>
         {
@@ -252,6 +297,8 @@ public partial class MainWindow : Window
         // %LOCALAPPDATA%\setParam\autofocus.txt（见 LoadAutoFocus / SaveAutoFocus）。
         _autoFocus = LoadAutoFocus();
         ApplySettings();
+        // 面板显隐/高度、分栏宽度、列宽来自独立的 ui-state.json（删除即恢复默认界面）。
+        ApplyUiState();
         BuildMenu();
 
         // 无命令行的普通启动：恢复上一次打开过的声库目录（旧版启动时自动读回最近目录）。
@@ -2272,16 +2319,11 @@ public partial class MainWindow : Window
 
         // 旧版启动恢复（setParam.tcl:349 wm attributes -alpha $v(alpha)）与 saveSettings
         // （proc-setParam.tcl:4990-5040）持久化的运行时状态。
+        // 注意：面板显隐/高度、窗口与分栏尺寸属于“界面状态”，现在由独立的
+        // %LOCALAPPDATA%\setParam\ui-state.json 负责（见 ApplyUiState），这里不再从
+        // settings.json 的 View 里恢复，否则删掉 ui-state.json 也无法回到默认界面。
         _settings.View ??= new ViewStateSettings();
         var view = _settings.View;
-        Canvas.ShowWave = view.ShowWave;
-        Canvas.WaveHeight = view.WaveHeight;
-        Canvas.ShowSpectrum = view.ShowSpectrum;
-        Canvas.SpectrumHeight = view.SpectrumHeight;
-        Canvas.ShowPower = view.ShowPower;
-        Canvas.PowerHeight = view.PowerHeight;
-        Canvas.ShowF0 = view.ShowF0;
-        Canvas.F0Height = view.F0Height;
         Canvas.SetS = view.SetS;
         Canvas.SetP = view.SetP;
         Canvas.AllowNegativeO = view.AllowNegativeO;
@@ -2337,6 +2379,124 @@ public partial class MainWindow : Window
         view.AlwaysOnTop = Topmost;
     }
 
+    /// <summary>
+    /// “模型 → 界面”：恢复 <see cref="UiStateStore"/> 里的窗口尺寸、参数表宽度、列宽、
+    /// 四个面板的显隐与高度。启动时在 <see cref="ApplySettings"/> 之后调用一次。
+    /// </summary>
+    private void ApplyUiState()
+    {
+        var ui = _uiState;
+        if (ui.WindowWidth >= MinWidth)
+        {
+            Width = ui.WindowWidth;
+        }
+
+        if (ui.WindowHeight >= MinHeight)
+        {
+            Height = ui.WindowHeight;
+        }
+
+        // 参数表宽度：夹到窗口内，至少给波形留 200 DIP。
+        var maxTableWidth = Math.Max(Width - 200, 200);
+        var tableWidth = Math.Clamp(ui.TableWidth, 200, maxTableWidth);
+        BodyGrid.ColumnDefinitions[0].Width = new GridLength(tableWidth);
+        ParamTable.SetColumnWidths(ui.ColumnWidths);
+
+        Canvas.ShowWave = ui.ShowWave;
+        Canvas.ShowSpectrum = ui.ShowSpectrum;
+        Canvas.ShowPower = ui.ShowPower;
+        Canvas.ShowF0 = ui.ShowF0;
+        Canvas.WaveHeight = ui.WaveHeight;
+        Canvas.SpectrumHeight = ui.SpectrumHeight;
+        Canvas.PowerHeight = ui.PowerHeight;
+        Canvas.F0Height = ui.F0Height;
+        LayoutPanels();
+        SyncShowMenuChecks();
+        Canvas.RefreshAnalysis();
+        Canvas.InvalidateVisual();
+
+        // 最大化要等窗口真正显示后再设置；ApplyUiState 由 OnAfterFirstRender 调用。
+        if (ui.WindowMaximized)
+        {
+            WindowState = WindowState.Maximized;
+        }
+
+        _uiStateReady = true;
+    }
+
+    /// <summary>把当前界面（窗口/分栏/列宽/面板）写回 <see cref="_uiState"/>。</summary>
+    private void CaptureUiState()
+    {
+        // 最大化时 Bounds 是屏幕尺寸，还原尺寸要保留上一次 Normal 状态的值。
+        if (WindowState == WindowState.Normal)
+        {
+            _uiState.WindowWidth = Math.Max(Bounds.Width, MinWidth);
+            _uiState.WindowHeight = Math.Max(Bounds.Height, MinHeight);
+        }
+
+        // 最小化时窗口状态不是“用户选择的状态”，保留上一次的最大化标记。
+        if (WindowState != WindowState.Minimized)
+        {
+            _uiState.WindowMaximized = WindowState == WindowState.Maximized;
+        }
+
+        var tableWidth = BodyGrid.ColumnDefinitions[0].ActualWidth;
+        if (double.IsFinite(tableWidth) && tableWidth > 0)
+        {
+            _uiState.TableWidth = tableWidth;
+        }
+
+        _uiState.ColumnWidths = ParamTable.GetColumnWidths();
+        _uiState.ShowWave = Canvas.ShowWave;
+        _uiState.ShowSpectrum = Canvas.ShowSpectrum;
+        _uiState.ShowPower = Canvas.ShowPower;
+        _uiState.ShowF0 = Canvas.ShowF0;
+        _uiState.WaveHeight = Canvas.WaveHeight;
+        _uiState.SpectrumHeight = Canvas.SpectrumHeight;
+        _uiState.PowerHeight = Canvas.PowerHeight;
+        _uiState.F0Height = Canvas.F0Height;
+    }
+
+    /// <summary>
+    /// 界面变化后延迟写盘（合并连续的拖动/尺寸变化）。
+    /// 用 600ms 防抖：拖分栏/列宽时不会每像素写一次文件。
+    /// </summary>
+    private void RequestUiStateSave()
+    {
+        if (!_uiStateReady)
+        {
+            return;
+        }
+
+        _uiStateSaveTimer ??= CreateUiStateSaveTimer();
+        _uiStateSaveTimer.Stop();
+        _uiStateSaveTimer.Start();
+    }
+
+    private DispatcherTimer CreateUiStateSaveTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            FlushUiState();
+        };
+        return timer;
+    }
+
+    /// <summary>立即把界面状态写盘（退出前 / 定时器到点）。</summary>
+    private void FlushUiState()
+    {
+        _uiStateSaveTimer?.Stop();
+        if (!_uiStateReady)
+        {
+            return;
+        }
+
+        CaptureUiState();
+        UiStateStore.TrySave(_uiState);
+    }
+
     private async void OpenSettings()
     {
         _settings ??= SettingsStore.Load();
@@ -2344,6 +2504,7 @@ public partial class MainWindow : Window
         // 但菜单/鼠标改过这些状态时，_settings.View 可能还是旧值；先同步一次，
         // 否则点「应用」会用旧的 View 覆盖画布（表现为频谱/音高面板突然消失）。
         CaptureViewState();
+        CaptureUiState();
         var dialog = new SettingsWindow(_settings);
         // Apply 按钮：SettingsWindow 已自行持久化，这里只负责把新值套回画布并刷新界面。
         dialog.SettingsApplied += (_, _) =>
@@ -2351,6 +2512,8 @@ public partial class MainWindow : Window
             _settings = dialog.Settings;
             CaptureViewState();
             ApplySettings();
+            LayoutPanels();
+            RequestUiStateSave();
             SetStatus(T("settings saved"));
         };
         if (await dialog.ShowDialog<bool>(this))
@@ -2358,6 +2521,8 @@ public partial class MainWindow : Window
             _settings = dialog.Settings;
             CaptureViewState();
             ApplySettings();
+            LayoutPanels();
+            RequestUiStateSave();
             SetStatus(SettingsStore.TrySave(_settings)
                 ? T("settings saved")
                 : T("settings could not be saved"));
@@ -4664,6 +4829,9 @@ public partial class MainWindow : Window
         _settings.View ??= new ViewStateSettings();
         CaptureViewState();
         SettingsStore.TrySave(_settings);
+
+        // 界面状态单独落盘（窗口尺寸/分栏/列宽/面板）；即使 settings.json 保存失败也独立保留。
+        FlushUiState();
 
         if (_forceClose || !_dirty ||
             e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown)
