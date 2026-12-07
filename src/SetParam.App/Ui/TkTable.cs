@@ -230,9 +230,26 @@ public sealed class TkTable : UserControl
         return widths;
     }
 
-    /// <summary>第 <paramref name="column"/> 列的宽度（DIP）。</summary>
+    /// <summary>
+    /// 第 <paramref name="column"/> 列的显示宽度（DIP）。
+    /// 最后一列（注释）在总宽不足表格可视宽度时自动铺满剩余空间，避免右侧留下无意义空白。
+    /// </summary>
     public double WidthOf(int column)
-        => _columnWidths[Math.Clamp(column, 0, ColumnCount - 1)];
+    {
+        column = Math.Clamp(column, 0, ColumnCount - 1);
+        var width = _columnWidths[column];
+        if (column == ColumnCount - 1)
+        {
+            var total = TotalColumnWidth();
+            var viewport = _surface.Bounds.Width;
+            if (viewport > total)
+            {
+                width += viewport - total;
+            }
+        }
+
+        return width;
+    }
 
     /// <summary>第 <paramref name="column"/> 列左边界（DIP，相对表格）。</summary>
     public double LeftOf(int column)
@@ -276,7 +293,7 @@ public sealed class TkTable : UserControl
         var left = 0d;
         for (var column = 1; column < ColumnCount; column++)
         {
-            left += _columnWidths[column];
+            left += WidthOf(column);
             if (logical < left)
             {
                 return column;
@@ -591,7 +608,7 @@ public sealed class TkTable : UserControl
     {
         _resizeColumn = Math.Clamp(column, 0, ColumnCount - 1);
         _resizeStartX = x;
-        _resizeStartWidth = _columnWidths[_resizeColumn];
+        _resizeStartWidth = WidthOf(_resizeColumn);
         _dragSelect = false;
     }
 

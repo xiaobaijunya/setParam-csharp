@@ -2340,17 +2340,23 @@ public partial class MainWindow : Window
     private async void OpenSettings()
     {
         _settings ??= SettingsStore.Load();
+        // 详细设置只改波形/频谱/F0 等参数，不编辑“面板显隐/高度”等 View 状态。
+        // 但菜单/鼠标改过这些状态时，_settings.View 可能还是旧值；先同步一次，
+        // 否则点「应用」会用旧的 View 覆盖画布（表现为频谱/音高面板突然消失）。
+        CaptureViewState();
         var dialog = new SettingsWindow(_settings);
         // Apply 按钮：SettingsWindow 已自行持久化，这里只负责把新值套回画布并刷新界面。
         dialog.SettingsApplied += (_, _) =>
         {
             _settings = dialog.Settings;
+            CaptureViewState();
             ApplySettings();
             SetStatus(T("settings saved"));
         };
         if (await dialog.ShowDialog<bool>(this))
         {
             _settings = dialog.Settings;
+            CaptureViewState();
             ApplySettings();
             SetStatus(SettingsStore.TrySave(_settings)
                 ? T("settings saved")
