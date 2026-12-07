@@ -64,6 +64,10 @@ public sealed class ParamCanvas : Control
 
     /// <summary>正在拖拽的面板分界线序号（-1 = 未拖拽）：0=波形/频谱，1=频谱/能量，2=能量/F0，3=F0/时间轴。</summary>
     private int _resizeBoundary = -1;
+    private double _resizeStartY;
+    private readonly int[] _resizeStartHeights = new int[4];
+    private int _resizeNextPanel = -1;
+    private int _resizeTotalAtStart;
 
     /// <summary>右键菜单里 Always On Top 的本地勾选状态（实际置顶由主窗口处理）。</summary>
     private bool _alwaysOnTop;
@@ -885,6 +889,14 @@ public sealed class ParamCanvas : Control
         {
             max = min + 1;
         }
+        else if (max - min < 1)
+        {
+            // 恒定音量（例如纯正弦）时 min/max 只差零点几 dB；若直接按 min..max 拉伸，
+            // 浮点噪声会被放大成占满整块面板的锯齿。小于 1dB 时按中点 ±0.5dB 显示。
+            var middle = (min + max) / 2;
+            min = middle - 0.5;
+            max = middle + 0.5;
+        }
 
         var pen = new Pen(new SolidColorBrush(PowerColor), 1);
         var frames = _powerValues.Length;
@@ -1264,7 +1276,8 @@ public sealed class ParamCanvas : Control
         _waveRenderedHeight = height;
 
         // 閻熸瑥妫楀ù姗€宕ｅΟ鍦晩闁归潧绉瑰〒鍓佹啺娓氣偓閸ｅ摜绮诲Δ鍜佹殽閻?F0
-        if (ShowSpectrum || ShowF0)
+        // 频谱/F0/能量任一可见都要重算分析结果；只开能量时也必须进来，否则功率面板永远是空的。
+        if (ShowSpectrum || ShowF0 || ShowPower)
         {
             RebuildAnalysis();
         }
@@ -1500,7 +1513,7 @@ public sealed class ParamCanvas : Control
         // <B1-Motion>:709-738 + <ButtonRelease-1>:740-776；这里按任务要求用 ±3px）。
         if (point.Properties.IsLeftButtonPressed && BoundaryAt(position.Y) is { } boundary)
         {
-            _resizeBoundary = boundary;
+            BeginPanelResize(boundary, position.Y);
             e.Pointer.Capture(this);
             e.Handled = true;
             return;
@@ -1608,11 +1621,12 @@ public sealed class ParamCanvas : Control
             ? 0
             : Math.Clamp(SecondsAt(x), 0, _wav.DurationSeconds);
 
-        // 拖拽面板分界线（旧版 <B1-Motion> 起 resizingAxis，setParam.tcl:709-738）。
+        // 拖拽面板分界线（旧版 <B1-Motion> 起 resizingAxis，setParam.tcl:709-738；
+        // 旧版在松手时才重排，这里按“起始高度 + 指针位移”计算，避免 PanelTop 变化导致自加速）。
         if (_resizeBoundary >= 0)
         {
             Cursor = SizeNsCursor;
-            ResizePanelTo(_resizeBoundary, position.Y);
+            ResizePanelTo(position.Y);
             return;
         }
 
@@ -1640,8 +1654,11 @@ public sealed class ParamCanvas : Control
         if (_resizeBoundary >= 0)
         {
             _resizeBoundary = -1;
+            _resizeNextPanel = -1;
             e.Pointer.Capture(null);
             Cursor = ArrowCursor;
+            // 高度变了：波形/频谱位图必须按新高度重建，否则会被拉伸成“很奇怪”的比例。
+            RebuildBitmap();
             UpdateCursor(e.GetPosition(this));
         }
 
@@ -1729,6 +1746,9 @@ public sealed class ParamCanvas : Control
         }
 
         SetPanelHeight(panel, current + delta);
+        // 高度变了：按新高度重建波形/频谱位图（否则旧位图只是被拉伸）。
+        RebuildBitmap();
+        InvalidateVisual();
     }
 
     /// <summary>
@@ -1795,16 +1815,82 @@ public sealed class ParamCanvas : Control
         InvalidateVisual();
     }
 
-    /// <summary>拖动面板分界线：把分界线移到画布 y 坐标 <paramref name="y"/>（旧版 &lt;B1-Motion&gt;）。</summary>
-    private void ResizePanelTo(int boundary, double y)
+    /// <summary>开始拖动面板分界线：记录起始高度/位置，移动时按位移解析，避免面板顶部变化造成自加速。</summary>
+    private void BeginPanelResize(int boundary, double y)
     {
-        if (boundary < 0 || boundary > 3 || PanelHeight(boundary) <= 0)
+        _resizeBoundary = boundary;
+        _resizeStartY = y;
+        for (var i = 0; i < 4; i++)
+        {
+            _resizeStartHeights[i] = PanelHeight(i);
+        }
+
+        _resizeNextPanel = -1;
+        for (var i = boundary + 1; i < 4; i++)
+        {
+            if (PanelHeight(i) > 0)
+            {
+                _resizeNextPanel = i;
+                break;
+            }
+        }
+
+        _resizeTotalAtStart = TotalHeight;
+    }
+
+    /// <summary>
+    /// 拖动面板分界线（旧版 &lt;B1-Motion&gt;/&lt;ButtonRelease-1&gt;，setParam.tcl:709-776）：
+    /// 本面板高度 = 起始高度 + 指针位移；优先让“下面最近的面板”让出/吃进同样的高度，
+    /// 没有下面的面板时只在画布剩余空间内增长。这样分界线始终跟着鼠标走，且总高度不变。
+    /// </summary>
+    private void ResizePanelTo(double y)
+    {
+        if (_resizeBoundary < 0 || _resizeBoundary > 3 || _resizeStartHeights[_resizeBoundary] <= 0)
         {
             return;
         }
 
-        var target = (int)Math.Round(y - PanelTop(boundary));
-        SetPanelHeight(boundary, target);
+        var delta = (int)Math.Round(y - _resizeStartY);
+        var start = _resizeStartHeights[_resizeBoundary];
+        int max;
+        if (_resizeNextPanel >= 0)
+        {
+            max = start + _resizeStartHeights[_resizeNextPanel] - MinPanelHeight;
+        }
+        else
+        {
+            max = start + (int)Math.Max(Bounds.Height - _resizeTotalAtStart, 0);
+        }
+
+        var height = Math.Clamp(start + delta, MinPanelHeight, Math.Max(MinPanelHeight, max));
+        SetPanelHeightDirect(_resizeBoundary, height);
+        if (_resizeNextPanel >= 0)
+        {
+            var nextHeight = _resizeStartHeights[_resizeNextPanel] - (height - start);
+            SetPanelHeightDirect(_resizeNextPanel, Math.Max(MinPanelHeight, nextHeight));
+        }
+
+
+        InvalidateVisual();
+    }
+
+    private void SetPanelHeightDirect(int panel, int height)
+    {
+        switch (panel)
+        {
+            case 0:
+                WaveHeight = height;
+                break;
+            case 1:
+                SpectrumHeight = height;
+                break;
+            case 2:
+                PowerHeight = height;
+                break;
+            case 3:
+                F0Height = height;
+                break;
+        }
     }
 
     private int PanelHeight(int panel) => panel switch

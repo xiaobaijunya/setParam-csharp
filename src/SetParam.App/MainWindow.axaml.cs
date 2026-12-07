@@ -874,6 +874,38 @@ public partial class MainWindow : Window
                           (Canvas.ShowPower ? Canvas.PowerHeight : 0) +
                           (Canvas.ShowF0 ? Canvas.F0Height : 0) +
                           ParamCanvas.TimeHeight;
+
+        // 旧版本保存的面板高度可能来自“拖动失控”的坏状态（例如 powerh=425）：
+        // 若固定面板之和已经挤掉波形最小高度，按比例缩回去，避免 F0/时间轴被裁掉。
+        var maxFixed = (int)available - ParamCanvas.TimeHeight -
+                       (Canvas.ShowWave ? ParamCanvas.MinWaveHeight : 0);
+        if (maxFixed > 0 && fixedHeight > maxFixed)
+        {
+            var scale = (double)maxFixed / fixedHeight;
+            if (Canvas.ShowSpectrum)
+            {
+                Canvas.SpectrumHeight = Math.Max(ParamCanvas.MinPanelHeight,
+                    (int)Math.Round(Canvas.SpectrumHeight * scale));
+            }
+
+            if (Canvas.ShowPower)
+            {
+                Canvas.PowerHeight = Math.Max(ParamCanvas.MinPanelHeight,
+                    (int)Math.Round(Canvas.PowerHeight * scale));
+            }
+
+            if (Canvas.ShowF0)
+            {
+                Canvas.F0Height = Math.Max(ParamCanvas.MinPanelHeight,
+                    (int)Math.Round(Canvas.F0Height * scale));
+            }
+
+            fixedHeight = (Canvas.ShowSpectrum ? Canvas.SpectrumHeight : 0) +
+                          (Canvas.ShowPower ? Canvas.PowerHeight : 0) +
+                          (Canvas.ShowF0 ? Canvas.F0Height : 0) +
+                          ParamCanvas.TimeHeight;
+        }
+
         if (Canvas.ShowWave)
         {
             Canvas.WaveHeight = Math.Max((int)available - fixedHeight, ParamCanvas.MinWaveHeight);

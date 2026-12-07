@@ -18,8 +18,8 @@ namespace SetParam.App.Ui;
 /// </summary>
 public sealed class TkTable : UserControl
 {
-    public const int TitleWidth = 133;
-    public const int ColumnWidth = 94;
+    public const int TitleWidth = 120;
+    public const int ColumnWidth = 58;
     public const int HeaderHeight = 30;
     public const int ColumnCount = 8;
 
@@ -75,6 +75,9 @@ public sealed class TkTable : UserControl
     private int _resizeColumn = -1;
     private double _resizeStartX;
     private double _resizeStartWidth;
+
+    /// <summary>数据列的水平滚动偏移（DIP）；“音”标题列冻结不滚（旧版 -titlecols 1）。</summary>
+    private double _xOffset;
 
     private int _firstRow;
     private int _editRow = -1;
@@ -143,6 +146,22 @@ public sealed class TkTable : UserControl
             }
         };
         _surface.PointerWheelChanged += OnWheel;
+        _hbar.ValueChanged += (_, _) =>
+        {
+            if (_updatingBars || Math.Abs(_hbar.Value - _xOffset) < 0.01)
+            {
+                return;
+            }
+
+            _xOffset = _hbar.Value;
+            _surface.InvalidateVisual();
+        };
+        _surface.SizeChanged += (_, _) =>
+        {
+            UpdateBars();
+            UpdateHorizontalBar();
+            _surface.InvalidateVisual();
+        };
     }
 
     public IReadOnlyList<OtoEntry> Entries
@@ -154,6 +173,7 @@ public sealed class TkTable : UserControl
             _selectedRow = Math.Clamp(_selectedRow, 0, Math.Max(_entries.Count - 1, 0));
             _firstRow = Math.Clamp(_firstRow, 0, Math.Max(_entries.Count - VisibleRows, 0));
             UpdateBars();
+            UpdateHorizontalBar();
             _surface.InvalidateVisual();
         }
     }
@@ -226,19 +246,38 @@ public sealed class TkTable : UserControl
         return x;
     }
 
-    /// <summary>按 x 坐标命中列（表头/数据通用）。</summary>
+    private double TotalColumnWidth()
+    {
+        var total = 0d;
+        for (var i = 0; i < ColumnCount; i++)
+        {
+            total += _columnWidths[i];
+        }
+
+        return total;
+    }
+
+    /// <summary>数据区（不含冻结的“音”列）的逻辑宽度。</summary>
+    private double DataAreaWidth => Math.Max(TotalColumnWidth() - WidthOf(0), 0);
+
+    /// <summary>数据列可见左边界（已扣除水平滚动偏移；“音”列固定在 x=0）。</summary>
+    private double ViewLeftOf(int column)
+        => column <= 0 ? 0 : WidthOf(0) + (LeftOf(column) - WidthOf(0)) - _xOffset;
+
+    /// <summary>按 x 坐标命中列（表头/数据通用，考虑水平滚动）。</summary>
     private int ColumnAt(double x)
     {
-        var left = _columnWidths[0];
-        if (x < left)
+        if (x < WidthOf(0))
         {
             return 0;
         }
 
+        var logical = x - WidthOf(0) + _xOffset;
+        var left = 0d;
         for (var column = 1; column < ColumnCount; column++)
         {
             left += _columnWidths[column];
-            if (x < left)
+            if (logical < left)
             {
                 return column;
             }
@@ -250,11 +289,16 @@ public sealed class TkTable : UserControl
     /// <summary>表头里 x 附近（±3px）的列右边界；没有则返回 -1。</summary>
     internal int HeaderBorderAt(double x)
     {
-        var left = 0d;
-        for (var column = 0; column < ColumnCount; column++)
+        var fixedRight = WidthOf(0);
+        if (Math.Abs(x - fixedRight) <= 3)
         {
-            left += _columnWidths[column];
-            if (Math.Abs(x - left) <= 3)
+            return 0;
+        }
+
+        for (var column = 1; column < ColumnCount; column++)
+        {
+            var right = ViewLeftOf(column) + WidthOf(column);
+            if (Math.Abs(x - right) <= 3)
             {
                 return column;
             }
@@ -262,6 +306,29 @@ public sealed class TkTable : UserControl
 
         return -1;
     }
+
+    private void ClampXOffset()
+    {
+        var viewport = Math.Max(_surface.Bounds.Width - WidthOf(0), 0);
+        var max = Math.Max(DataAreaWidth - viewport, 0);
+        _xOffset = Math.Clamp(_xOffset, 0, max);
+    }
+
+    private void UpdateHorizontalBar()
+    {
+        ClampXOffset();
+        var viewport = Math.Max(_surface.Bounds.Width - WidthOf(0), 0);
+        var max = Math.Max(DataAreaWidth - viewport, 0);
+        _updatingBars = true;
+        _hbar.Minimum = 0;
+        _hbar.Maximum = max;
+        _hbar.ViewportSize = viewport;
+        _hbar.SmallChange = 20;
+        _hbar.LargeChange = Math.Max(viewport * 0.8, 1);
+        _hbar.Value = _xOffset;
+        _updatingBars = false;
+    }
+
 
 
     /// <summary>正在用鼠标拖拽选择矩形区域（供主窗口跳过 AutoFocus 改列）。</summary>
@@ -536,22 +603,15 @@ public sealed class TkTable : UserControl
         }
 
         // 旧版列宽可拖动；下限 40px（保证数字仍可读），上限 400px。
-        // 表格没有横向滚动，因此再限制为“不把最右列挤出可视区”。
-        var total = 0d;
-        for (var column = 0; column < ColumnCount; column++)
-        {
-            total += _columnWidths[column];
-        }
-
-        var available = Math.Max(_surface.Bounds.Width, 0);
-        var maxWidth = Math.Max(40, _resizeStartWidth + Math.Max(available - total, 0));
-        var width = Math.Clamp(_resizeStartWidth + (x - _resizeStartX), 40, Math.Min(400, maxWidth));
+        // 表格支持横向滚动，因此允许列总宽超过可视区。
+        var width = Math.Clamp(_resizeStartWidth + (x - _resizeStartX), 40, 400);
         if (Math.Abs(width - _columnWidths[_resizeColumn]) < 0.5)
         {
             return;
         }
 
         _columnWidths[_resizeColumn] = width;
+        UpdateHorizontalBar();
         _surface.InvalidateVisual();
     }
 
@@ -1020,7 +1080,7 @@ public sealed class TkTable : UserControl
     private (double X, double Y) CellPosition(int row, int column)
     {
         var y = HeaderHeight + ((row - _firstRow) * RowHeight);
-        var x = LeftOf(column);
+        var x = ViewLeftOf(column);
         return (x, y);
     }
 
@@ -1056,60 +1116,80 @@ public sealed class TkTable : UserControl
         var titleTextBrush = new SolidColorBrush(TitleText);
         var normal = new Typeface(new FontFamily("Tahoma"), FontStyle.Normal, FontWeight.Normal);
         var fontSize = FontSize;
+        var titleWidth = WidthOf(0);
 
-        // 标题列（整个高度）
-        context.FillRectangle(titleBrush, new Rect(0, 0, WidthOf(0), height));
+        // 标题行底色（整行）
+        context.FillRectangle(titleBrush, new Rect(0, 0, width, HeaderHeight));
 
         var visible = Math.Min(VisibleRows, Math.Max(_entries.Count - _firstRow, 0));
         var (selFirstRow, selFirstColumn, selLastRow, selLastColumn) = SelectionRect();
+
+        // 数据区裁剪到冻结的“音频”列右侧：横向滚动时列内容不能盖住标题列。
+        using (context.PushClip(new Rect(titleWidth, 0, Math.Max(width - titleWidth, 0), height)))
+        {
+            for (var i = 0; i < visible; i++)
+            {
+                var row = _firstRow + i;
+                var y = HeaderHeight + (i * RowHeight);
+                var entry = _entries[row];
+
+                for (var column = 1; column < ColumnCount; column++)
+                {
+                    var x = ViewLeftOf(column);
+                    var w = WidthOf(column);
+                    if (x + w < titleWidth || x > width)
+                    {
+                        continue;
+                    }
+
+                    var rect = new Rect(x, y, w, RowHeight);
+                    var selected = row >= selFirstRow && row <= selLastRow &&
+                                   column >= selFirstColumn && column <= selLastColumn;
+                    var active = row == _selectedRow && column == _selectedColumn;
+                    context.FillRectangle(selected ? selectedBrush : cellBrush, rect);
+                    context.DrawLine(gridPen, new Point(x + w - 1, y), new Point(x + w - 1, y + RowHeight));
+                    context.DrawLine(gridPen, new Point(x, y + RowHeight - 1), new Point(x + w, y + RowHeight - 1));
+
+                    if (active)
+                    {
+                        context.DrawRectangle(null, new Pen(Brushes.White, 2), new Rect(x + 1, y + 1, w - 2, RowHeight - 2));
+                    }
+
+                    var text = CellText(entry, column);
+                    DrawText(context, text, normal, fontSize, selected ? Brushes.White : textBrush,
+                        new Rect(x + 2, y, w - 4, RowHeight),
+                        column is 6 or 7 ? TextAlignment.Left : TextAlignment.Center);
+                }
+            }
+
+            // 数据列表头文字
+            for (var column = 1; column < ColumnCount; column++)
+            {
+                var x = ViewLeftOf(column);
+                var w = WidthOf(column);
+                if (x + w < titleWidth || x > width)
+                {
+                    continue;
+                }
+
+                context.DrawLine(gridPen, new Point(x - 1, 0), new Point(x - 1, HeaderHeight));
+                DrawText(context, T(Headers[column]), normal, fontSize, titleTextBrush,
+                    new Rect(x + 2, 0, w - 4, HeaderHeight), TextAlignment.Center);
+            }
+        }
+
+        // 冻结的“音频”标题列：最后画，保证横向滚动时不会被数据列覆盖。
+        context.FillRectangle(titleBrush, new Rect(0, 0, titleWidth, height));
         for (var i = 0; i < visible; i++)
         {
             var row = _firstRow + i;
             var y = HeaderHeight + (i * RowHeight);
-            var entry = _entries[row];
-
-            for (var column = 1; column < ColumnCount; column++)
-            {
-                var x = LeftOf(column);
-                var w = WidthOf(column);
-                var rect = new Rect(x, y, w, RowHeight);
-                var selected = row >= selFirstRow && row <= selLastRow &&
-                               column >= selFirstColumn && column <= selLastColumn;
-                var active = row == _selectedRow && column == _selectedColumn;
-                context.FillRectangle(selected ? selectedBrush : cellBrush, rect);
-                context.DrawLine(gridPen, new Point(x + w - 1, y), new Point(x + w - 1, y + RowHeight));
-                context.DrawLine(gridPen, new Point(x, y + RowHeight - 1), new Point(x + w, y + RowHeight - 1));
-
-                if (active)
-                {
-                    context.DrawRectangle(null, new Pen(Brushes.White, 2), new Rect(x + 1, y + 1, w - 2, RowHeight - 2));
-                }
-
-                var text = CellText(entry, column);
-                DrawText(context, text, normal, fontSize, selected ? Brushes.White : textBrush,
-                    new Rect(x + 2, y, w - 4, RowHeight),
-                    column is 6 or 7 ? TextAlignment.Left : TextAlignment.Center);
-            }
-
-            // 标题列文字（文件名不带 .wav）
-            DrawText(context, entry.FileId, normal, fontSize, titleTextBrush,
-                new Rect(4, y, WidthOf(0) - 8, RowHeight), TextAlignment.Left);
+            DrawText(context, _entries[row].FileId, normal, fontSize, titleTextBrush,
+                new Rect(4, y, titleWidth - 8, RowHeight), TextAlignment.Left);
         }
 
-        // 标题行
-        context.FillRectangle(titleBrush, new Rect(0, 0, width, HeaderHeight));
-        for (var column = 0; column < ColumnCount; column++)
-        {
-            var x = LeftOf(column);
-            var w = WidthOf(column);
-            if (column > 0)
-            {
-                context.DrawLine(gridPen, new Point(x - 1, 0), new Point(x - 1, HeaderHeight));
-            }
-
-            DrawText(context, T(Headers[column]), normal, fontSize, titleTextBrush,
-                new Rect(x + 2, 0, w - 4, HeaderHeight), TextAlignment.Center);
-        }
+        DrawText(context, T(Headers[0]), normal, fontSize, titleTextBrush,
+            new Rect(2, 0, titleWidth - 4, HeaderHeight), TextAlignment.Center);
 
         context.DrawLine(gridPen, new Point(0, HeaderHeight - 1), new Point(width, HeaderHeight - 1));
         context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x70)), 1),

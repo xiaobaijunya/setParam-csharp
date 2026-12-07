@@ -1,4 +1,4 @@
-﻿namespace SetParam.App.Localization;
+namespace SetParam.App.Localization;
 
 /// <summary>以英文原文为 key 的静态翻译表（ja / zh-CN）。</summary>
 internal static class Translations
@@ -160,7 +160,7 @@ internal static class Translations
             ["Visit Official Web Page"] = new("公式ページを開く", "打开官方页面"),
             ["Visit Official Download Page"] = new("公式ページ(配布場所)を開く", "打开官方下载页面"),
             ["Version"] = new("バージョン", "版本"),
-            ["Voice"] = new("音", "音"),
+            ["Voice"] = new("音", "音频"),
             ["Alias"] = new("エイリアス", "别名"),
             ["Comment"] = new("コメント", "注释"),
             ["Buffer Size for Guide-BGM: "] = new("ガイドBGMのバッファサイズ：", "引导 BGM 缓冲区大小："),
