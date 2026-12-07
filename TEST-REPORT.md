@@ -676,3 +676,25 @@ v1.1.12 之后用户实测反馈的 2 个问题：音高（F0）面板没有原�
 - 构建 0 warning / 0 error；单测 **317 passed**（新增 `UiStateStoreTests` 4 个）。
 - 版本号四个字段升至 **1.1.13**。
 
+### 17.4 同版本回归修复：点行标题切换行后 AutoFocus 不滚动
+
+- **现象**：点参数表最左侧“音频”行标题切换行时，`AutoFocus` 只换了当前行，画布不滚动到
+  `v(autoFocus)`（默认 P）参数线；用 `F6/F7` 切换行则正常。
+- **根因**：v1.1.10 为防止“表头点选整行/整列时 AutoFocus 改列把选区打塌”，在
+  `FocusAutoFocusParam` 开头加了 `ParamTable.IsTitleSelection` 守卫并直接 `return`，
+  把后面的“滚动到该参数线”也一起跳过了；而 `v1.1.13` 初版又用 `IsDragSelecting` 做守卫，
+  这个标志在鼠标按下时就为 true（松开才清零），所以点行标题同样不滚动。
+  原版 `jumpRec`（`proc-setParam.tcl:3044-3049`）无论选择模式如何都会 `xview moveto` 滚动。
+- **修复**：
+  - `TkTable` 新增 `IsSelectionDragging = _dragSelect && _dragMoved`：只有按下后指针真的移动过才算拖选；
+    单击换行时不再被误判为拖拽。新增 `IsRowSelection`（`_titleSelectMode==1`）。
+  - `FocusAutoFocusParam` 只对“真正的拖选”直接返回；整行选择时允许切活动列（不会塌掉整行选区）；
+    其它情况仍只在单选格时切列。**滚动到 AutoFocus 参数线的逻辑对单击换行/整行选择始终执行**。
+- **验证**（`sandbox-run/long`：18s wav、5 行 P 相差 2s、x10 缩放）：
+  - 点第 3 行“音频”行标题：画布从 8.2–10.0s 跳到 3.4–5.0s，P 线（4.1s）居中；
+    `fix-v1113-autofocus-before.png` / `fix-v1113-autofocus-after.png`；
+  - 点第 4 行普通单元格：画布跳到 5.4–7.0s，P 线（6.1s）居中；
+  - `F6` 仍跳到下一行 P 线；
+  - 拖选第 1–3 行多格：选区保持完整，未被 AutoFocus 塌成单格。
+
+

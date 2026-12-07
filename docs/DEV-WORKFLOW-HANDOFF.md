@@ -19,7 +19,8 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 317
 ```
 
 - 旧版 Tcl 唯一事实来源：`ref-b170506\setParam-english-4.0-b170506\`（**Shift-JIS**，直接读会乱码；见 §6）。
-- 测试声库：`sandbox-run\voicebank`（正记法 1 行）、`sandbox-run\neg`（负记法 1 行）、`sandbox-run\multi`（5 行同 wav）。
+- 测试声库：`sandbox-run\voicebank`（正记法 1 行）、`sandbox-run\neg`（负记法 1 行）、`sandbox-run\multi`（5 行同 wav）、
+  `sandbox-run\long`（本机生成，18s wav + 5 行 P 相差 2s，用于 AutoFocus / 缩放 / 滚动验证；被 .gitignore 忽略）。
 - 用户设置：`%LOCALAPPDATA%\setParam\settings.json`；**界面状态**：`%LOCALAPPDATA%\setParam\ui-state.json`
   （窗口/分栏/列宽/面板显隐与高度；删掉它就恢复默认界面，不会动详细设置）。
   **每次 GUI 测试前先复制备份两个 json，测完还原**（我们改了面板高度/显隐会影响用户下次启动）。
@@ -84,6 +85,11 @@ dotnet test src\SetParam.Core.Tests\SetParam.Core.Tests.csproj -c Release  # 317
 - 横向滚动：`_xOffset` + 底部 `_hbar`（`TkScrollBar`）；“音频”列冻结；数据区绘制用 `PushClip` 裁剪到标题列右侧。
 - 表头选择：`_titleSelectMode` 0=单元格/矩形、1=整行（点“音频”列）、2=整列（点顶部表头）、3=全表（左上角）。
   表头点选**不触发** `SelectionChanged`（避免 `LoadEntry`/AutoFocus 打塌选区）。
+- **AutoFocus（`FocusAutoFocusParam`）**：点行标题（整行选择）或普通单元格换行时**必须滚动**到
+  `autoFocus` 参数线（旧版 `jumpRec:3044-3049` 无条件 `xview moveto`）。只对“真正拖选”用
+  `TkTable.IsSelectionDragging`（`_dragSelect && _dragMoved`）提前返回；
+  不要用 `IsDragSelecting`——它按下即 true，会把单击换行也挡掉（v1.1.13 回归）。
+  整行选择时允许改活动列（`IsRowSelection`）；整列/全表/多选格不切列，但仍滚动。
 - 列宽拖拽：表头边界 ±3px，`HeaderBorderAt` → `BeginColumnResize/ResizeColumn/EndColumnResize`；40–400px。
 - 右键：**不改变选区**，只让 `ContextMenu` 弹出（旧版 Tktable 行为）。
 - 复制/粘贴：`GetSelectionText` 每行带 `\n`、整行含列 0；`PasteSelection` 按选区平铺、`apply:false` 先预检。

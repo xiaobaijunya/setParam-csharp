@@ -62,6 +62,9 @@ public sealed class TkTable : UserControl
     /// <summary>在“音”标题列按下时 = 整行选择（旧版 tktable 点行标题选整行）。</summary>
     private bool _rowSelect;
 
+    /// <summary>按下后指针真的移动过（用于区分“单击换行”和“拖选”）。</summary>
+    private bool _dragMoved;
+
     /// <summary>
     /// 标题区选择模式：0=单元格/矩形，1=整行（点“音”列标题），2=整列（点顶部参数表头），3=全表（左上角）。
     /// 旧版 Tktable 设了 <c>-titlerows 1 -titlecols 1 -selectmode extended</c>，点标题会选中整行/整列。
@@ -383,8 +386,17 @@ public sealed class TkTable : UserControl
     /// <summary>正在用鼠标拖拽选择矩形区域（供主窗口跳过 AutoFocus 改列）。</summary>
     public bool IsDragSelecting => _dragSelect;
 
+    /// <summary>
+    /// 真正的“拖选”中（按下后指针移动过）。单击换行时 <see cref="IsDragSelecting"/> 也为 true
+    /// （按下即置位，松开才清零），不能用它判断是否该抑制 AutoFocus。
+    /// </summary>
+    public bool IsSelectionDragging => _dragSelect && _dragMoved;
+
     /// <summary>当前是“标题点选”（整行/整列/全表），AutoFocus 不应改列。</summary>
     public bool IsTitleSelection => _titleSelectMode != 0;
+
+    /// <summary>当前是“点行标题选整行”。整行选择下改活动列不会塌掉选区，AutoFocus 可以照常切列。</summary>
+    public bool IsRowSelection => _titleSelectMode == 1;
 
     public event EventHandler? SelectionChanged;
 
@@ -530,6 +542,7 @@ public sealed class TkTable : UserControl
             _rowSelect = false;
             _selectedColumn = Math.Max(headerColumn, 1);
             _dragSelect = !doubleClick;
+            _dragMoved = false;
             _surface.InvalidateVisual();
             // 表头点选不改变当前行，不需要让主窗口重新 LoadEntry（也不应触发 AutoFocus 改列）。
             if (doubleClick)
@@ -560,6 +573,7 @@ public sealed class TkTable : UserControl
         }
 
         _dragSelect = !doubleClick;
+        _dragMoved = false;
         _surface.InvalidateVisual();
         if (changed)
         {
@@ -596,6 +610,7 @@ public sealed class TkTable : UserControl
                 return;
             }
 
+            _dragMoved = true;
             _selectedColumn = column;
             _surface.InvalidateVisual();
             SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -610,6 +625,7 @@ public sealed class TkTable : UserControl
                 return;
             }
 
+            _dragMoved = true;
             _selectedRow = row;
             _surface.InvalidateVisual();
             SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -622,6 +638,7 @@ public sealed class TkTable : UserControl
             return;
         }
 
+        _dragMoved = true;
         _selectedRow = row;
         _selectedColumn = cellColumn;
         _surface.InvalidateVisual();
@@ -631,6 +648,7 @@ public sealed class TkTable : UserControl
     internal void EndDragSelect()
     {
         _dragSelect = false;
+        _dragMoved = false;
         _surface.InvalidateVisual();
     }
 

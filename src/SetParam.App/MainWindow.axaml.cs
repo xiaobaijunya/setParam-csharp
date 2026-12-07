@@ -5976,14 +5976,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 拖拽多选 / 已有矩形选区 / 标题点选（整行/整列）时不要改列：改列会重置锚点，把选区塌成单格。
-        if (ParamTable.IsDragSelecting || ParamTable.IsTitleSelection ||
-            ParamTable.GetSelectedCells().Count > 1)
+        // 真正的拖选期间不要抢列/滚动：改列会改掉矩形选区，滚动也会打断拖拽。
+        // 单击换行（含点行标题整行选择）时 IsDragSelecting 虽为 true，但指针没移动过，
+        // 必须继续执行 AutoFocus，否则“切换行后聚焦到指定参数线”不生效（v1.1.13 回归）。
+        if (ParamTable.IsSelectionDragging)
         {
             return;
         }
 
-        ParamTable.SelectedColumn = column;
+        var canSelectColumn =
+            ParamTable.IsRowSelection ||
+            (!ParamTable.IsTitleSelection && ParamTable.GetSelectedCells().Count <= 1);
+        if (canSelectColumn)
+        {
+            ParamTable.SelectedColumn = column;
+        }
+
         if (Canvas.Wav is not { } wav || Canvas.GetParamTimes() is not { } times)
         {
             return;
