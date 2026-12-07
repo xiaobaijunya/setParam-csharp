@@ -531,3 +531,34 @@ v1.1.4/1.1.5 把负记法的 E 当成"相对 S 的长度"，拖 S 时让右边�
 - Actions run [47680594579](https://github.com/xiaobaijunya/setParam-csharp/actions/runs/47680594579)：**success**。
 - Release `v1.1.9` 资产 `setParam-csharp-win-x64.zip`：44,623,416 字节；下载后 SHA-256 与 GitHub API 的 `digest` 一致（`07996cfa...c87dcb`）。
 - 解包：`setParam.exe` 的 `FileVersion = 1.1.9.0`；`tools\` 含 5 个工具 exe + `hpf-2500-31.txt`、`lpf-4000-31.txt`、`estimate-ovlPattern.txt`。
+
+---
+
+## 14. v1.1.10：表格标题选择 / 列宽 / 右键选区 / 批量改值窗口
+
+v1.1.9 之后用户实测反馈的 4 个表格交互回归，逐个对照旧版 Tktable 与 `changeCell` 修复。
+
+### 14.1 根因与修复
+
+| # | 现象 | 旧版依据 | 根因 | 修复 |
+| --- | --- | --- | --- | --- |
+| 1 | 点顶部表头不能选整列 | `makeEntParamWindow` 的 `-titlerows 1 -titlecols 1 -selectmode extended`（`proc-setParam.tcl:9071-9074`）：点标题行选整列、点标题列选整行、点左上角全选 | C# 只实现了“点行标题选整行”，表头按下仍按数据格算 | `TkTable.OnSurfacePressed` 增加标题模式（1=整行 / 2=整列 / 3=全表）；`SelectionRect` 按模式返回整列/全表；表头点选不触发 `LoadEntry`，AutoFocus 也不改列 |
+| 2 | 不能拖动调整表格列宽 | 旧版 `-bordercursor fleur`（`:9072`）+ Tktable 原生标题边界拖拽 | C# 列宽是常量 `ColumnWidth` | `TkTable` 改为每列宽度数组；表头边界 ±3px 命中后拖动改宽（40–400px，且不把最右列挤出可视区），光标变 `SizeWestEast`；绘制/命中/编辑器位置全部用新宽度 |
+| 3 | 右键表格后选区消失 | 旧版只有 `bind Table <Button-3> {tk_popup ...}`（`setParam.tcl:900`），Tktable 的右键不改选区 | C# 右键走 `OnSurfacePressed`，把选区重置到右键位置 | 右键只保留焦点、不再走选择逻辑（`e.Handled=false` 让 `ContextMenu` 正常弹出）；截图验证菜单打开时整列选区仍在 |
+| 4 | 打开“批量更改选中范围的值”后不能重新选区 | `changeCell` 是普通 `toplevel`、**没有 grab**（`:1714-1786`）；Run 时才 `doChangeCell` → `getCurSelection`（`:1809`） | C# 用 `ShowDialog` 模态，阻塞主窗口 | `ChangeCellWindow` 改为 `Show()` 非模态；新增 `Applied` 事件，点 Run 时按**当前表格选区**应用；关闭后重开沿用上次输入（`chCell` 会话记忆） |
+
+### 14.2 验证
+
+- 构建：0 warning / 0 error；单测 **313 passed**（表格为自绘控件，未新增可单测逻辑）
+- 实机截图（`docs/screenshots/`）：
+  - `fix-v1110-header-column-select.png`：点“左空白”表头后整列 5 行全部选中
+  - `fix-v1110-column-resize.png`：拖动“左空白/重叠”边界后列宽变宽，其它列右移
+  - `fix-v1110-right-click-keeps-selection.png`：右键菜单弹出时整列选区仍保留
+  - `fix-v1110-change-cell-modeless.png`：批量改值窗口开着时，重新框选“重叠/先行发声”的 2×2 区域
+  - `fix-v1110-change-cell-applied.png`：点“执行”后按新选区应用（90/650/80/500 → 100/660/90/510，状态栏“已应用单元格更改: 4”）
+  - `fix-v1110-version.png`：Help → Version 显示 `C# / Avalonia build 1.1.10`
+
+### 14.3 已知限制
+
+- 表格没有横向滚动条：列宽拖动被限制为不超出可视宽度；旧版超出时会出现横向滚动。
+- 列宽不持久化（旧版 `tktable` 也在重启后恢复默认）。

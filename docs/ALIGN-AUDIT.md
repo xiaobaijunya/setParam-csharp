@@ -2916,3 +2916,11 @@ ctrl 分支里**不判 alt/shift**（除显式 `when`），因此下列冲突成
   - `tools\` 含 5 个 exe（modifyPre / mfcc / frame / wavdump / window）+ 3 个 Estimate 资源（`hpf-2500-31.txt`、`lpf-4000-31.txt`、`estimate-ovlPattern.txt`）
   - 根目录另有 `estimate-ovlPattern.txt`（csproj Content 的副产物）
 
+## 4. 后续修复（v1.1.10）：表格交互回归
+
+v1.1.9 发布后用户实测反馈 4 个表格问题，均已在 v1.1.10 修复（详见 `TEST-REPORT.md` §14）：
+
+1. **点顶部表头选整列**：旧版 Tktable `-titlerows 1 -titlecols 1 -selectmode extended`（`proc-setParam.tcl:9071-9074`）点标题行选整列、标题列选整行、左上角全选；C# 原先只有整行。已补整列/全表选择模式，且表头点选不触发 AutoFocus 改列。
+2. **拖动调整列宽**：旧版 `-bordercursor fleur`（`:9072`）+ Tktable 原生标题边界拖拽；C# 原为固定常量。已改为每列宽度数组 + 表头边界拖拽（40–400px）。
+3. **右键不再丢失选区**：旧版右键只 `tk_popup`（`setParam.tcl:900`），不改 Tktable 选区；C# 原先把右键当左键选格。已改为右键不改变选区。
+4. **批量改值窗口非模态**：旧版 `changeCell` 是无 grab 的 `toplevel`（`:1714-1786`），Run 时读取当前选区（`:1809`）；C# 原为 `ShowDialog` 模态。已改为 `Show()` + `Applied` 事件，按点 Run 那一刻的选区应用。
